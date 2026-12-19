@@ -12,7 +12,9 @@ import re
 l = json.load(open('../local/vault.json')) if os.path.exists('../local/vault.json') else {}
 font = str(l.get('mail_font', 'Calibri, Arial, sans-serif'))
 if not re.fullmatch(r"[A-Za-z0-9 ,'-]{1,100}", font): raise SystemExit('local/vault.json: mail_font has invalid characters')
-open('providers_local.h', 'w').write('static NSString *const kLocalProvidersJSON = @%s;\nstatic NSString *const kLocalMailFont = @%s;\n' % (json.dumps(json.dumps(d)), json.dumps(font)))
+names = {k: [str(x).lower() for x in l.get('folder_names', {}).get(k, [])] for k in ('drafts', 'sent')}
+if not all(re.fullmatch(r"[^\x00-\x1f\\\"]{1,80}", x) for v in names.values() for x in v): raise SystemExit('local/vault.json: invalid folder_names')
+open('providers_local.h', 'w').write('static NSString *const kLocalProvidersJSON = @%s;\nstatic NSString *const kLocalMailFont = @%s;\nstatic NSString *const kLocalFolderNamesJSON = @%s;\n' % (json.dumps(json.dumps(d)), json.dumps(font), json.dumps(json.dumps(names))))
 PY
 clang -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -mmacosx-version-min=12.0 \
   -framework Foundation -framework AppKit -framework Security -framework LocalAuthentication \

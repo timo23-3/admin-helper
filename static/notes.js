@@ -24,8 +24,8 @@
   bArchive.onclick = () => { N.tab = 'archive'; N.open = null; draw(); };
 
   const clock = (ms) => {
-    const d = new Date(ms), t = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return d.toDateString() === new Date().toDateString() ? 'today ' + t : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const d = new Date(ms), t = d.toLocaleTimeString(window.AH.locale(), { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? 'today ' + t : d.toLocaleDateString(window.AH.locale(), { day: 'numeric', month: 'short', year: 'numeric' });
   };
 
   // ---------------------------------------------------------------- editor (scratch pad and one archived note)

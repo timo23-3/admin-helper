@@ -61,6 +61,7 @@ static void sayJSON(id o) { say([toJSON(o) stringByAppendingString:@"\n"]); }
 #else
 static NSString *const kLocalProvidersJSON = @"{}";
 static NSString *const kLocalMailFont = @"Calibri, Arial, sans-serif";
+static NSString *const kLocalFolderNamesJSON = @"{}";
 #endif
 
 static NSDictionary<NSString *, NSDictionary *> *Providers(void) {
@@ -839,11 +840,16 @@ static NSString *findFolder(Conn *c, NSString *specialUse, NSArray *names, NSStr
     return fallback;
 }
 
+static NSArray *LocalFolderNames(NSString *key) {
+    id d = [NSJSONSerialization JSONObjectWithData:[kLocalFolderNamesJSON dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    id l = [d isKindOfClass:[NSDictionary class]] ? d[key] : nil;
+    return [l isKindOfClass:[NSArray class]] ? l : @[];
+}
 static NSArray *DraftNames(void) {
-    return @[@"drafts", @"[gmail]/drafts", @"[google mail]/drafts", @"inbox.drafts", @"inbox/drafts", @"draft"];
+    return [LocalFolderNames(@"drafts") arrayByAddingObjectsFromArray:@[@"drafts", @"[gmail]/drafts", @"[google mail]/drafts", @"inbox.drafts", @"inbox/drafts", @"draft"]];
 }
 static NSArray *SentNames(void) {
-    return @[@"sent", @"sent items", @"sent messages", @"[gmail]/sent mail", @"[google mail]/sent mail", @"inbox.sent", @"inbox/sent"];
+    return [LocalFolderNames(@"sent") arrayByAddingObjectsFromArray:@[@"sent", @"sent items", @"sent messages", @"[gmail]/sent mail", @"[google mail]/sent mail", @"inbox.sent", @"inbox/sent"]];
 }
 
 // Saves msg into the account's Drafts folder (sent == NO) or, after sending, a copy into Sent.

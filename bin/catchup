@@ -30,10 +30,10 @@ STATE = os.path.join(DATA, 'catchup-state.json')
 RUNS = os.path.join(DATA, 'catchup-runs')
 RULES = os.path.join(ROOT, 'profile', 'catchup-rules.md')
 def _local_tz():
-    """Timezone from "timezone" in data/settings.json, else the Mac's own."""
+    """Timezone from "timezone" in local/settings.json, else the Mac's own."""
     import json as _j
     try:
-        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('timezone')
+        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('timezone')
         if name:
             return ZoneInfo(name)
     except Exception:

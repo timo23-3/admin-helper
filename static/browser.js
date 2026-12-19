@@ -42,7 +42,8 @@
     if (/^https?:\/\//i.test(s)) return s;
     if (!/\s/.test(s) && /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#].*)?$/i.test(s)) return 'http://' + s;
     if (!/\s/.test(s) && /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/i.test(s)) return 'https://' + s;
-    return 'https://duckduckgo.com/?q=' + encodeURIComponent(s);
+    const tpl = (window.AH && window.AH.setting('search_url')) || 'https://duckduckgo.com/?q=%s';
+    return tpl.replace('%s', encodeURIComponent(s));
   }
   function go(s) { const u = norm(s); if (u) { send({ op: 'go', url: u }); url.blur(); } }
   form.onsubmit = (e) => { e.preventDefault(); go(url.value); };

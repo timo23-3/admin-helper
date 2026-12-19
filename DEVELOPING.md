@@ -10,7 +10,7 @@ no browser window; keep it that way.
 
 The install folder is `~/Documents/AdminHelper/` by default; the env var `ADMIN_HELPER_ROOT`, or a file `~/Library/Application Support/AdminHelper/root` containing the path, overrides it.
 
-Personal, git-ignored extensions of the public defaults live in `local/` (copy `local.example/`): `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled in by `vault/build.sh`. Also git-ignored: `profile/` (memory) and `data/` (settings, chats, to-dos). New customisation points should read from `local/`, never hardcode.
+Personal, git-ignored settings and extensions of the public defaults live in `local/` (copy `local.example/`, see its README): `settings.json` (read at runtime), `vault.json` and `providers.json` (compiled into the vault by `vault/build.sh`, so the AI cannot change them at runtime) and an optional `prompt.md` appended to the helper prompt. Also git-ignored: `profile/` (memory) and `data/` (chats, to-dos, notes). New customisation points should read from `local/`, never hardcode.
 
 ```
 ~/Documents/AdminHelper/
@@ -33,7 +33,7 @@ Personal, git-ignored extensions of the public defaults live in `local/` (copy `
   bin/wa             WhatsApp tool (read-only); reads only the filtered view written by WhatsApp Sync
   wasync/            WhatsApp Sync app (wasync.m, Info.plist, build.sh): the ONLY reader of WhatsApp's own data
   app/               native app: main.m (Objective-C, WKWebView), Info.plist, AppIcon.icns, build.sh
-  data/              chats/*.json, uploads/, attachments/, settings.json,
+  data/              chats/*.json, uploads/, attachments/, 
                      token (API secret), server.log — the user's data, don't delete
 ```
 Files the helper writes for the user go to `~/Documents/Admin/`.
@@ -45,7 +45,7 @@ Files the helper writes for the user go to `~/Documents/Admin/`.
    ExitPlanMode EnterWorktree --append-system-prompt <helper-prompt.md>` with `--session-id <uuid>` on
    the first turn and `--resume <uuid>` afterwards; cwd is `~` (sessions are shared with
    the user's normal Claude Code sessions in `~/.claude/projects/-Users-<name>/`; Claude Code's auto-memory is switched off for these runs, see Profile). Prompts go on stdin as stream-json lines (see 6).
-   Settings (model, effort) come from data/settings.json. `--disallowedTools` gets BLOCKED_TOOLS plus
+   Settings (model, effort) come from local/settings.json. `--disallowedTools` gets BLOCKED_TOOLS plus
    `P.disallowed_tools()` (browser/computer control always, and every connector/tool the user set to Deny);
    `--settings` (run_settings) adds bin/gate as PreToolUse hook; agents.json goes in as `--agents`.
 3. `Run.handle()` turns stream-json events into small **ops**, applied to the stored chat by
@@ -389,4 +389,4 @@ Everything personal lives in `profile/` (git-ignored; template in `profile-templ
 `server.py profile_prompt()` appends `index.md` + `about.md` to the system prompt of every turn (read fresh) and tells Claude to read other
 files on demand and to save new facts there; runs set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` so nothing goes to `~/.claude/.../memory`.
 `profile/catchup-rules.md` is read by bin/catchup. The prompts (helper-prompt.md, tracker-prompt.md, agents.json) must stay free of personal
-facts: put them in the profile. The default calendar for `cal add` is `default_calendar` in data/settings.json.
+facts: put them in the profile. The default calendar for `cal add` is `default_calendar` in local/settings.json.

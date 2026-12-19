@@ -36,7 +36,7 @@
     const x = parseDay(d);
     const o = { weekday: 'short', day: 'numeric', month: 'short' };
     if (x.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
-    return x.toLocaleDateString('en-GB', o).replace(',', '');
+    return x.toLocaleDateString(window.AH.locale(), o).replace(',', '');
   }
   function dueLabel(d) {
     const n = dayDiff(d);
@@ -71,8 +71,8 @@
     if (!ts) return 'never';
     const d = new Date(ts * 1000);
     const n = Math.round((today0() - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
-    const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return (n === 0 ? 'today' : n === 1 ? 'yesterday' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')) + ' ' + hm;
+    const hm = d.toLocaleTimeString(window.AH.locale(), { hour: '2-digit', minute: '2-digit' });
+    return (n === 0 ? 'today' : n === 1 ? 'yesterday' : d.toLocaleDateString(window.AH.locale(), { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')) + ' ' + hm;
   }
 
   // ---------------------------------------------------------------- data

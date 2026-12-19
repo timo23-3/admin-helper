@@ -353,11 +353,19 @@ AUTO_SENDER = re.compile(r'no-?reply|do-?not-?reply|noreply|notification|notify|
                          r'bounce|digest|alerts?@|news@|info@|marketing|updates?@|hello@|team@|support@|jobs?@|careers@|'
                          r'facebookmail|accounts\.google|calendar-notification|'
                          r'noreply-', re.I)
+def _extra_auto():
+    """`auto_senders` in local/settings.json: extra regex patterns for automated senders."""
+    try:
+        pats = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('auto_senders', [])
+        return re.compile('|'.join(p for p in pats if isinstance(p, str) and p), re.I) if pats else None
+    except Exception:
+        return None
+AUTO_EXTRA = _extra_auto()
 def self_addr():
-    """The user's own addresses: the connected accounts plus `self_addresses` in data/settings.json (e.g. a forwarded account)."""
+    """The user's own addresses: the connected accounts plus `self_addresses` in local/settings.json (e.g. a forwarded account)."""
     emails = [a['email'] for a in load_accounts()]
     try:
-        emails += json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('self_addresses', [])
+        emails += json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('self_addresses', [])
     except Exception:
         pass
     return re.compile('|'.join(re.escape(e) for e in emails) if emails else r'(?!x)x', re.I)
@@ -396,7 +404,7 @@ def is_automated(h):
         return True
     if (m['Auto-Submitted'] or 'no').lower() != 'no':
         return True
-    return bool(AUTO_SENDER.search(h['addr']))
+    return bool(AUTO_SENDER.search(h['addr']) or (AUTO_EXTRA and AUTO_EXTRA.search(h['addr'])))
 
 
 def norm_subj(s):
@@ -417,7 +425,7 @@ def line(a, folder, h):
 def skip_folder(flags, name):
     n = utf7_decode(name).lower()
     return ('\\noselect' in flags.lower() or any(f.lower() in flags.lower() for f in ('\\Trash', '\\Junk', '\\Drafts', '\\All'))
-            or any(k in n for k in ('trash', 'papierkorb', 'spam', 'junk', 'entw', 'draft', 'deleted', 'gelöscht')))
+            or any(k in n for k in ('trash', 'spam', 'junk', 'draft', 'deleted')))
 
 
 def flagged_in(M, a, inbox_only=False):

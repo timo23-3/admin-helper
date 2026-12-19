@@ -141,9 +141,9 @@ def find(s, ids):
 
 
 def apps_shown():
-    """Settings → Show hidden (data/settings.json); on unless switched off."""
+    """Settings → Show hidden (local/settings.json); on unless switched off."""
     try:
-        return json.load(open(os.path.join(DATA, 'settings.json'))).get('show_hidden', True) is not False
+        return json.load(open(os.path.join(os.path.dirname(DATA), 'local', 'settings.json'))).get('show_hidden', True) is not False
     except (OSError, ValueError):
         return True
 

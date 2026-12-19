@@ -1,0 +1,10 @@
+{
+  "default_calendar": "Calendar",
+  "timezone": "Europe/London",
+  "locale": "en-GB",
+  "self_addresses": ["me@example.com"],
+  "auto_senders": ["@promo\\.example\\.com", "jobs-board"],
+  "search_url": "https://duckduckgo.com/?q=%s",
+  "model": "sonnet",
+  "effort": "medium"
+}

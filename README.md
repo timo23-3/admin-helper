@@ -55,9 +55,7 @@ bin/profile-setup --import-claude  # optional: let Claude copy what it already l
 Or skip it: a fresh chat notices the empty profile and asks you a few questions, then saves the answers. Details and file format:
 [profile-template/README.md](profile-template/README.md).
 
-Also set your calendar in `data/settings.json` (`"default_calendar": "<calendar name>"`, see `bin/cal calendars`). Optional: `"timezone": "Area/City"` (default: the Mac's own timezone).
-
-Personal overrides live in one git-ignored folder, `local/`. Copy `local.example/` to `local/` and edit: `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled into the vault by `vault/build.sh`. `profile/` (memory) and `data/` (chats, to-dos, settings) are git-ignored too.
+Personal settings and overrides live in one git-ignored folder, `local/`: copy `local.example/` to `local/` and edit it (see `local.example/README.md`). At least set `"default_calendar"` in `local/settings.json` (names: `bin/cal calendars`). `profile/` (memory) and `data/` (chats, to-dos, notes) are git-ignored too.
 
 ## Before you publish a fork
 

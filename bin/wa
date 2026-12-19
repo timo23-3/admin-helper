@@ -21,7 +21,7 @@ Chats that are not ticked do not exist here: they are not listed, searched or co
                                                  it is older than 5 minutes); --no-refresh skips it
 
 The data is only as fresh as WhatsApp's last sync on this Mac; `wa chats` prints when that was.
-Times are in the local timezone (setting "timezone" in data/settings.json, default: the Mac's).
+Times are in the local timezone (setting "timezone" in local/settings.json, default: the Mac's).
 """
 import argparse, datetime as dt, json, os, sqlite3, subprocess, sys, time
 from zoneinfo import ZoneInfo
@@ -34,10 +34,10 @@ SYNC_APP = '/Library/Application Support/AdminHelper/WhatsApp Sync.app'
 STALE = 300
 EPOCH = 978307200
 def _local_tz():
-    """Timezone from "timezone" in data/settings.json, else the Mac's own."""
+    """Timezone from "timezone" in local/settings.json, else the Mac's own."""
     import json as _j
     try:
-        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('timezone')
+        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('timezone')
         if name:
             return ZoneInfo(name)
     except Exception:

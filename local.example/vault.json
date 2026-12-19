@@ -1,1 +1,4 @@
-{"mail_font": "Calibri, Arial, sans-serif"}
+{
+  "mail_font": "Calibri, Arial, sans-serif",
+  "folder_names": {"drafts": ["my drafts folder"], "sent": ["my sent folder"]}
+}

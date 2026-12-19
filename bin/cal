@@ -8,17 +8,17 @@
           [--location L] [--notes N]  create an event through Calendar.app (syncs to Google)
 
 Reading goes through bin/calkit (Apple's EventKit; needs only the Calendars permission, not Full Disk Access).
-Times are in the local timezone (setting "timezone" in data/settings.json, default: the Mac's). Holiday/birthday calendars are hidden unless --all.
+Times are in the local timezone (setting "timezone" in local/settings.json, default: the Mac's). Holiday/birthday calendars are hidden unless --all.
 """
 import argparse, datetime as dt, html, json, os, re, subprocess, sys
 from zoneinfo import ZoneInfo
 
 CALKIT = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'calkit')
 def _local_tz():
-    """Timezone from "timezone" in data/settings.json, else the Mac's own."""
+    """Timezone from "timezone" in local/settings.json, else the Mac's own."""
     import json as _j
     try:
-        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('timezone')
+        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('timezone')
         if name:
             return ZoneInfo(name)
     except Exception:
@@ -125,11 +125,11 @@ def cmd_add(a):
     cal = a.calendar
     if not cal:
         try:
-            cal = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('default_calendar')
+            cal = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'local', 'settings.json'))).get('default_calendar')
         except Exception:
             cal = None
     if not cal:
-        sys.exit('No calendar chosen: pass --calendar NAME (see `cal calendars`) or set "default_calendar" in data/settings.json.')
+        sys.exit('No calendar chosen: pass --calendar NAME (see `cal calendars`) or set "default_calendar" in local/settings.json.')
     script = (asd(start) + 'set sd to d\n' + asd(end) + 'set ed to d\n'
               f'tell application "Calendar"\n'
               f'  set props to {{summary:{q(a.title)}, start date:sd, end date:ed, allday event:{"true" if a.all_day else "false"}}}\n'

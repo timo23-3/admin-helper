@@ -1120,13 +1120,13 @@
   const WINDOWS = [['five_hour', '5-hour limit'], ['seven_day', 'Weekly limit']];
   function fmtReset(ts) {
     const d = new Date(ts * 1000), now = new Date();
-    const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    const time = d.toLocaleTimeString(window.AH.locale(), { hour: '2-digit', minute: '2-digit' });
     const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((day(d) - day(now)) / 864e5);
     if (diff === 0) return time;
     if (diff === 1) return 'tomorrow ' + time;
-    if (diff > 1 && diff < 7) return d.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + time;
-    return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
+    if (diff > 1 && diff < 7) return d.toLocaleDateString(window.AH.locale(), { weekday: 'short' }) + ' ' + time;
+    return d.toLocaleDateString(window.AH.locale(), { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
   }
   function ago(ts) {
     const m = Math.round((Date.now() / 1000 - ts) / 60);
@@ -1182,7 +1182,8 @@
   });
 
   // used by todo.js (to-do panel and the Catch-up chat)
-  window.AH = { api, toast, newChat, fill: (t) => { input.value = t; autosize(); updateComposer(); input.focus(); } };
+  window.AH = { api, toast, setting: (k) => (S.settings || {})[k],
+    locale: () => (S.settings && S.settings.locale) || 'en-GB', newChat, fill: (t) => { input.value = t; autosize(); updateComposer(); input.focus(); } };
 
   if (new URLSearchParams(location.search).has('settings')) openSettings();  // for screenshots
   if (!NO_STREAM) setInterval(loadChats, 4000);

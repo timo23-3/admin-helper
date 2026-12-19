@@ -69,13 +69,20 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-SETTINGS_PATH = os.path.join(DATA, 'settings.json')
-# Usage (2026-12-17, the user: "my limit is used up so quickly"): without settings every chat ran on the user's global
-# Claude Code setting (Opus 5.5 at xhigh) with ~7k tokens of skill list in every step. Admin chats now default
-# to Sonnet/medium, the Catch-up check to Sonnet/low; one chat can be switched (chat 'model'/'effort', the chip
-# under the input). '' = whatever Claude Code itself uses. compact_window: auto-compact window in tokens ('' = auto).
+LOCAL = os.path.join(ROOT, 'local')  # all personal settings and overrides (git-ignored), see local.example/
+SETTINGS_PATH = os.path.join(LOCAL, 'settings.json')
+_OLD_SETTINGS = os.path.join(DATA, 'settings.json')
+if not os.path.exists(SETTINGS_PATH) and os.path.exists(_OLD_SETTINGS):  # settings used to live in data/
+    os.makedirs(LOCAL, exist_ok=True)
+    shutil.copy2(_OLD_SETTINGS, SETTINGS_PATH)
+# Defaults keep the AI usage low: admin chats run on Sonnet/medium and the Catch-up check on Sonnet/low; one chat can be
+# switched (chat 'model'/'effort', the chip under the input). '' = whatever Claude Code itself uses.
+# compact_window: auto-compact window in tokens ('' = auto). locale: BCP 47 tag for dates and times in the UI.
+# search_url: address-bar search engine of the built-in browser, %s = the query. Further keys read by the tools in bin/:
+# default_calendar, timezone, self_addresses, auto_senders (see local.example/settings.json).
 DEFAULT_SETTINGS = {'model': 'sonnet', 'effort': 'medium', 'tracker_model': 'sonnet', 'tracker_effort': 'low',
-                    'compact_window': '150000', 'skills': False, 'show_hidden': True}
+                    'compact_window': '150000', 'skills': False, 'show_hidden': True,
+                    'locale': 'en-GB', 'search_url': 'https://duckduckgo.com/?q=%s'}
 MODELS = ('', 'opus', 'sonnet', 'haiku')
 EFFORTS = ('', 'low', 'medium', 'high', 'xhigh', 'max')
 SETTING_VALUES = {'model': MODELS, 'effort': EFFORTS, 'tracker_model': MODELS, 'tracker_effort': EFFORTS,
@@ -490,6 +497,10 @@ def system_prompt(kind=None):
             out += open(os.path.join(ROOT, name)).read().replace('{APP}', ROOT)
         except FileNotFoundError:
             pass
+    try:  # optional personal additions to the prompt (git-ignored)
+        out += '\n' + open(os.path.join(LOCAL, 'prompt.md')).read()
+    except FileNotFoundError:
+        pass
     return out + profile_prompt()
 
 
@@ -2003,7 +2014,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, usage_view())
         if p == '/api/settings':
             s = settings()
-            for k in DEFAULT_SETTINGS:
+            for k in SETTING_VALUES:
                 if k in b:
                     if b[k] not in SETTING_VALUES[k]:
                         return self.send(400, {'error': f'invalid value for {k}'})
