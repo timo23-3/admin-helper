@@ -1895,6 +1895,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, open(f, 'rb').read(), MIME.get(os.path.splitext(f)[1], 'application/octet-stream'))
         if not self.authed(qs):
             return self.send(403, {'error': 'unauthorized'})
+        if p == '/api/local/date-hints':  # optional personal override, see local.example/
+            f = os.path.join(ROOT, 'local', 'date-hints.json')
+            try:
+                return self.send(200, json.load(open(f)) if os.path.isfile(f) else {})
+            except ValueError:
+                return self.send(200, {})
         if p == '/api/chats':
             lst = sorted((c.summary() for c in CHATS_BY_ID.values()), key=lambda s: (not s['pinned'], -s['updated']))
             return self.send(200, lst)

@@ -10,7 +10,7 @@ no browser window; keep it that way.
 
 The install folder is `~/Documents/AdminHelper/` by default; the env var `ADMIN_HELPER_ROOT`, or a file `~/Library/Application Support/AdminHelper/root` containing the path, overrides it.
 
-Personal, git-ignored extensions of the public defaults: `profile/` (memory), `data/settings.json`, `vault/providers.local.json` (extra mail providers) and `vault/local.json` (`mail_font`), both compiled in by `vault/build.sh`, and `static/local/date-hints.json` (extra month names and start-date words for the to-do date parser, loaded at runtime).
+Personal, git-ignored extensions of the public defaults live in `local/` (copy `local.example/`): `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled in by `vault/build.sh`, and `date-hints.json` (extra month names and start-date words for the to-do parser, served at `/api/local/date-hints`). Also git-ignored: `profile/` (memory) and `data/` (settings, chats, to-dos). New customisation points should read from `local/`, never hardcode.
 
 ```
 ~/Documents/AdminHelper/
@@ -23,7 +23,7 @@ Personal, git-ignored extensions of the public defaults: `profile/` (memory), `d
                      dock.js (windows on the right), todo.js, term.js, xterm/ (xterm.js 6, MIT)
   bin/mail           mail tool (Gmail, other IMAP, local providers); everything goes through vault/mailvault
   vault/             Mail Vault: mailvault.m (Objective-C) + build.sh; holds the mail passwords (see Security)
-                     providers.local.json (git-ignored) is compiled in by build.sh; format in providers.example.json
+                     local/providers.json (git-ignored) is compiled in by build.sh; format in local.example/providers.json
   permissions.py     the user's permission rules (root-owned file), defaults, connector/tool classification
   bin/gate           PreToolUse hook: applies the rules to every Bash/web/connector call (see Security)
   profile/           the user's own memory (git-ignored); profile-template/ is the committed starting point; bin/profile-setup
@@ -161,7 +161,7 @@ itself: `<copy>/data/todos.json`).
   - `mailvault draft` shows an editable native approval window, then Touch ID / Mac password
     (LocalAuthentication), then APPENDs to the \Drafts folder. `mailvault send` (exit 5 unless mail.send = ask)
     shows the same window in send mode (red title, no Return-key default), Touch ID, then SMTP to the provider's
-    fixed server (Providers: gmail smtp.gmail.com:465, plus those in vault/providers.local.json) and APPENDs a copy to \Sent (not for Gmail, which does that itself). `smtp-check --provider X`
+    fixed server (Providers: gmail smtp.gmail.com:465, plus those in local/providers.json) and APPENDs a copy to \Sent (not for Gmail, which does that itself). `smtp-check --provider X`
     tests the connection without signing in; `policy` prints the mail rules in force.
   - `add-account` (native password window; Settings → "Connect" calls it via `POST /api/mail/connect`),
     `accounts --json`, `remove`, `selftest`. The host is stored in the secret, so it can't be redirected.
@@ -169,7 +169,7 @@ itself: `<copy>/data/todos.json`).
     are guarded only by macOS prompts (Automation, Accessibility, Keychain) and BLOCKED_TOOLS.
 
 ## Data sources and their quirks
-- **Mail** (`bin/mail`): IMAP. Gmail imap.gmail.com (app password); other providers via "Other (IMAP)" or, with sending support, vault/providers.local.json (git-ignored, compiled in by vault/build.sh, format in vault/providers.example.json; rebuild after editing). Providers that require OAuth are not supported. `todo` = flagged + unread/unanswered from people, using the
+- **Mail** (`bin/mail`): IMAP. Gmail imap.gmail.com (app password); other providers via "Other (IMAP)" or, with sending support, local/providers.json (git-ignored, compiled in by vault/build.sh, format in local.example/providers.json; rebuild after editing). Providers that require OAuth are not supported. `todo` = flagged + unread/unanswered from people, using the
   Sent folder to detect replies.
 - **Calendar** (`bin/cal`): reads through `bin/calkit` (EventKit; JSON out; EventKit expands recurrences;
   all-day ends are 23:59:59 of the last day). It needs only the Calendars permission, NOT Full Disk Access

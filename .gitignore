@@ -11,7 +11,6 @@ bin/calkit
 wasync/build/
 app/*.app
 android/build/
-vault/providers.local.json
 vault/providers_local.h
 
 # Optional local fonts (not redistributed; the app falls back to the system font)
@@ -19,5 +18,4 @@ static/fonts/
 
 # Signing keys
 *.jks
-vault/local.json
-static/local/
+local/

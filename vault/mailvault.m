@@ -54,7 +54,7 @@ static void sayJSON(id o) { say([toJSON(o) stringByAppendingString:@"\n"]); }
 
 #pragma mark - providers
 
-// Extra providers are added at build time from vault/providers.local.json (git-ignored; see build.sh), so a
+// Extra providers are added at build time from local/providers.json (git-ignored; see build.sh), so a
 // program that can only write files cannot point the outgoing server somewhere else without a rebuild.
 #if __has_include("providers_local.h")
 #include "providers_local.h"

@@ -1,0 +1,4 @@
+{
+  "months": {"<month word>": 1},
+  "start_words": ["<phrase>"]
+}
