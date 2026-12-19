@@ -152,7 +152,7 @@ BASE_SYSTEM = """You are one step of the user's automated catch-up check in Admi
 Rules for to-do changes:
 - One to-do per real action the user has to take. text: short imperative, in English (max ~90 characters).
 - due: the real deadline as YYYY-MM-DD (payment date, reply-by, appointment, application deadline), else null. Don't invent urgency.
-- notes: one or two lines with the key facts (amount, what is asked, what to bring, mail ids), so the item makes sense on its own.
+- notes: one or two lines with the key facts (amount, what is asked, what to bring, mail ids), so the item makes sense on its own. Write dates in English form ("12 Jan 2027" or "2027-01-12"), whatever language the source is in.
 - hidden=true for items the profile or catch-up rules call private: the app files them in a separate section that the user can hide.
 - not_before (YYYY-MM-DD) when it can only be done from a date; waiting ("the invoice") when something has to arrive first.
 - If an open to-do already covers it, do NOT add another one: use op "edit" on that id with the new facts (an edit's notes replace the old notes, so keep the facts that still hold), or nothing if nothing changed. Waiting items whose awaited thing has arrived: edit with ready=true.
