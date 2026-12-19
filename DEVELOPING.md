@@ -10,7 +10,7 @@ no browser window; keep it that way.
 
 The install folder is `~/Documents/AdminHelper/` by default; the env var `ADMIN_HELPER_ROOT`, or a file `~/Library/Application Support/AdminHelper/root` containing the path, overrides it.
 
-Personal, git-ignored extensions of the public defaults live in `local/` (copy `local.example/`): `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled in by `vault/build.sh`, and `date-hints.json` (extra month names and start-date words for the to-do parser, served at `/api/local/date-hints`). Also git-ignored: `profile/` (memory) and `data/` (settings, chats, to-dos). New customisation points should read from `local/`, never hardcode.
+Personal, git-ignored extensions of the public defaults live in `local/` (copy `local.example/`): `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled in by `vault/build.sh`. Also git-ignored: `profile/` (memory) and `data/` (settings, chats, to-dos). New customisation points should read from `local/`, never hardcode.
 
 ```
 ~/Documents/AdminHelper/

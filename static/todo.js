@@ -280,24 +280,12 @@
   }
   // Dropped into "Not yet": pick the day it becomes a to-do. A start date in the text ("starts 12 Jan", "opens 3 February",
   // "from 2027-01-12") means 7 days before it, so there is notice; otherwise 2 weeks, or a week before the due date.
-  // English by default. Extra languages or phrases come from the optional, git-ignored file local/date-hints.json:
-  //   { "months": { "janu": 1 }, "start_words": ["due from"] }
   const MONTHS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6,
     jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
   const START_WORDS = ['start\\w*', 'begin\\w*', 'from', 'opens?', 'opening', 'earliest', 'not before', 'available', 'as of'];
-  let MON = '', START_KW = null;
   const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  function buildDateHints() {
-    MON = '(' + Object.keys(MONTHS).sort((x, y) => y.length - x.length).map(reEsc).join('|') + ')';
-    START_KW = new RegExp('(?:^|\\s|\\W)(' + START_WORDS.join('|') + ')\\W{0,12}$', 'i');
-  }
-  buildDateHints();
-  AH.api('GET', '/api/local/date-hints').then((h) => {
-    if (!h) return;
-    for (const [k, v] of Object.entries(h.months || {})) if (v >= 1 && v <= 12) MONTHS[String(k).toLowerCase()] = v;
-    for (const w of h.start_words || []) if (typeof w === 'string' && w) START_WORDS.push(w);
-    buildDateHints();
-  }).catch(() => {});
+  const MON = '(' + Object.keys(MONTHS).sort((x, y) => y.length - x.length).map(reEsc).join('|') + ')';
+  const START_KW = new RegExp('(?:^|\\s|\\W)(' + START_WORDS.join('|') + ')\\W{0,12}$', 'i');
   function findStartDate(text) {
     const found = [];
     const add = (idx, y, m, d) => {

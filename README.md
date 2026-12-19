@@ -57,7 +57,7 @@ Or skip it: a fresh chat notices the empty profile and asks you a few questions,
 
 Also set your calendar in `data/settings.json` (`"default_calendar": "<calendar name>"`, see `bin/cal calendars`). Optional: `"timezone": "Area/City"` (default: the Mac's own timezone).
 
-Personal overrides live in one git-ignored folder, `local/`. Copy `local.example/` to `local/` and edit: `providers.json` (extra mail providers), `vault.json` (`mail_font`), `date-hints.json` (extra month names and start-date words for the to-do date detection). The first two are compiled into the vault by `vault/build.sh`. `profile/` (memory) and `data/` (chats, to-dos, settings) are git-ignored too.
+Personal overrides live in one git-ignored folder, `local/`. Copy `local.example/` to `local/` and edit: `providers.json` (extra mail providers) and `vault.json` (`mail_font`), both compiled into the vault by `vault/build.sh`. `profile/` (memory) and `data/` (chats, to-dos, settings) are git-ignored too.
 
 ## Before you publish a fork
 
