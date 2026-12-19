@@ -246,9 +246,16 @@ local network, and keeps what it can't hand over.
   address of an `en*` interface, only on networks the user allowed (id = hash of the router's MAC; pairing allows the
   current one, Settings → Phone changes it), and only while pairing or when a phone is paired. At most 24 connections.
   Announced over Bonjour (`_adminhelper._tcp`, a `dns-sd -R` child that ends with the server), so the phone finds the Mac
-  again when its address changes. Own endpoints under `/v1/`: pair, chats, outbox, stop, todos (GET list; POST add, edit, `/delete`), notes (GET list, scratch, one note; POST search, save, archive, `/delete`),
-  waiting, unpair. **Keep it small**: no terminals, approvals, permissions, settings, files or mail accounts. Approvals stay
-  on the Mac (the phone shows "Needs your OK on the Mac").
+  again when its address changes. Own endpoints under `/v1/`: pair, unpair, outbox, chats (GET list with usage, one chat;
+  POST new, edit, `/delete`, `/stop`, `/schedule`, `/waiting/<id>`, `/upload?name=`), settings (GET, POST), `usage/refresh`,
+  `tracker/check`, todos (GET list; POST add, edit, `/delete`), notes (GET list, scratch, one note; POST search, save,
+  archive, `/delete`, `/upload?name=`, `/files/<fid>/delete`).
+  **The line**: everyday use is on the phone. Not there: terminals, browser, approvals, permissions, mail accounts and the
+  WhatsApp choice. Approvals stay on the Mac (the phone shows "Needs your OK on the Mac"). Settings are limited to models,
+  effort, Catch-up and hidden to-dos, each checked against a list of allowed values.
+  - Desktop and phone share the actions in server.py (`settings_save`, `tracker_check`, `sched_add`, `upload_path`,
+    `chat_edit`, `chat_purge`): add a new one there, not in one of the two handlers.
+  - Uploads are raw bytes, saved like desktop uploads. The phone gets and sends file names only, never paths.
   - Pairing: Settings → Phone shows a QR code (one-time code, short-lived, plus the certificate's SHA-256, which the phone
     pins). The phone gets a token; `data/phone.json` (0600) holds only its hash. Settings → Phone → Disconnect revokes it.
   - Every phone message has an id; `seen` in phone.json makes a repeated hand-over harmless. All phone messages go through
@@ -261,12 +268,24 @@ local network, and keeps what it can't hand over.
   - `Mac.java`/`Net.java`: pinned TLS. `Finder.java`: finds the Mac's new address over Bonjour. `Store.java`: files encrypted with a Keystore key (token, outbox, cached chats).
     `SyncJob.java`: hands the outbox over in the background (Android decides when, roughly every 15 min).
     Lock (fingerprint/PIN) on opening and after 60 s in the background.
-  - Sections: Chats, To do, Notes (tab bar; `todos.js` and `notes.js` register in `Ph.views` of `app.js`). To-dos use the
+  - `Photo.java`: camera picture, turned upright and scaled down before the upload.
+  - **QR for one chat or note**: the phone button in the desktop composer and "Phone" in Notes show `adminhelper://open?chat=<id>`
+    or `?note=<id|scratch>` (`phoneAdd()` in static/app.js). It holds no secret and only opens that screen, with "Add to this
+    chat/note" (photo, files, speak). Scanned with the phone's camera app or the app's scan button.
+  - **Speaking**: the phone's own speech recognition (RecognizerIntent), so the sound may go to its maker. Language in the
+    phone's Settings. The text lands in the box and is not sent by itself.
+  - Sections: Chats, To do, Notes (tab bar), plus `chat.js` and `settings.js`; each registers in `Ph.views` of `app.js`,
+    and `start.js` (last) starts the first refresh. To-dos use the
     same grouping as the desktop and the same store (`todo_add/edit/remove` in server.py); the phone may only change
     text, notes, due, not_before, waiting, status. Notes: `notes.py`, ids are `scratch` or 16 hex chars (no paths from
     clients); saves carry `base` (last known `updated`), a stale base keeps both texts (the other one as a new archived
     note). Desktop endpoints: `/api/notes`. Phone note edits are not queued offline: they retry while the app runs.
-  - Not built: attachments, notifications, approvals from the phone. Not tested on a real device yet.
+    Pictures and files of a note (at most 20) are in `data/notes/files/`, listed as `files: [{id, name, thumb}]` in the note;
+    they move along when it is archived and are deleted with it. Desktop: POST `/api/notes/<id>/files` {name, data}, then
+    `…/files/<fid>/open` and `/delete`.
+  - Testing the pages without a phone: serve `assets/` (plus static/md.js) with a fake `window.Phone.call(n, name, args)`
+    that answers through `ahReply(n, json)`; `get` answers `{online, at, data}`.
+  - Not built: notifications, approvals from the phone.
 
 ## Sidebar: names, categories, Deleted
 - **Naming**: after a chat's first finished reply, `name_chats()` makes one tool-less Haiku call (`haiku()`, same flags as the

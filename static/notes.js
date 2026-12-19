@@ -1,5 +1,6 @@
 // Notes window for the dock (dock.js, view id 'notes'): a scratch pad that saves by itself, plus archived notes.
 // Data: GET /api/notes[?q=], GET/POST /api/notes/<id|scratch>, POST /api/notes/archive, DELETE /api/notes/<id>.
+// Pictures and files: POST /api/notes/<id>/files {name, data}, …/files/<fid>/open, …/files/<fid>/delete.
 // The phone uses the same notes (phone.py), so while the window is shown it checks for changes made elsewhere.
 (() => {
   'use strict';
@@ -39,8 +40,17 @@
     const status = el('span', 'nt-status');
     const bar = el('div', 'nt-bar');
     bar.append(status, ...extra);
-    wrap.append(ta, bar);
-    pad = { id, base: 0, saved: '', dirty: false, ta, status, failed: false };
+    const files = el('div', 'nt-files');
+    const pic = el('button', 'nt-btn', 'Add picture'), tel = el('button', 'nt-btn', 'Phone'), inp = el('input');
+    pic.type = tel.type = 'button'; inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+    tel.title = 'Show a code to add photos or speak with your phone';
+    pic.onclick = () => inp.click();
+    inp.onchange = () => { addFiles([...inp.files]); inp.value = ''; };
+    tel.onclick = () => window.AH.phoneAdd({ note: id });
+    ta.addEventListener('paste', (e) => { const l = [...e.clipboardData.files]; if (l.length) { e.preventDefault(); addFiles(l); } });
+    status.after(pic, tel, inp);
+    wrap.append(ta, files, bar);
+    pad = { files, id, base: 0, saved: '', dirty: false, ta, status, failed: false };
     ta.oninput = () => { pad.dirty = true; mark('Typing…'); clearTimeout(N.timer); N.timer = setTimeout(save, SAVE_MS); };
     ta.addEventListener('blur', () => { if (pad && pad.ta === ta && pad.dirty) save(); });
     load(true);
@@ -48,12 +58,38 @@
   }
   function mark(t) { if (pad) pad.status.textContent = t; }
 
+  function drawFiles(list) {
+    const p = pad, now = JSON.stringify(list || []);
+    if (!p || p.files.dataset.now === now) return;
+    p.files.dataset.now = now; p.files.replaceChildren();
+    for (const f of list || []) {
+      const w = el('span', 'nt-file'), b = el('button'), x = text('button', 'nt-x', '×'), at = '/api/notes/' + p.id + '/files/' + f.id;
+      b.type = x.type = 'button'; b.title = 'Open ' + f.name; x.title = 'Remove'; x.setAttribute('aria-label', 'Remove ' + f.name);
+      if (f.thumb) { const i = el('img'); i.src = f.thumb; i.alt = f.name; b.append(i); } else b.textContent = f.name;
+      b.onclick = () => AH.api('POST', at + '/open', {}).catch((e) => AH.toast(e.message));
+      x.onclick = async () => { if (!confirm('Remove “' + f.name + '” from this note for good?')) return; try { const n = await AH.api('POST', at + '/delete', {}); if (pad === p) drawFiles(n.files); } catch (e) { AH.toast(e.message); } };
+      w.append(b, x); p.files.append(w);
+    }
+  }
+  async function addFiles(list) {
+    const p = pad;
+    for (const f of list) {
+      if (f.size > 40 * 1024 * 1024) { AH.toast(f.name + ' is larger than 40 MB'); continue; }
+      try {
+        const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); });
+        const n = await AH.api('POST', '/api/notes/' + p.id + '/files', { name: f.name || 'picture.png', data });
+        if (pad === p) drawFiles(n.files);
+      } catch (e) { AH.toast(e.message || 'The file can’t be read'); }
+    }
+  }
+
   async function load(first) {
     const p = pad;
     if (!p) return;
     try {
       const n = await AH.api('GET', '/api/notes/' + p.id);
       if (pad !== p) return;
+      drawFiles(n.files);
       if (first || (!p.dirty && !busy && n.updated !== p.base)) {
         const at = p.ta.selectionStart;
         p.ta.value = n.text; p.saved = n.text; p.base = n.updated;
@@ -88,10 +124,11 @@
 
   async function archiveNow() {
     if (!pad || pad.id !== 'scratch') return;
-    if (!pad.ta.value.trim()) { AH.toast('The scratch pad is empty'); return; }
+    if (!pad.ta.value.trim() && !pad.files.childElementCount) { AH.toast('The scratch pad is empty'); return; }
     try {
       const r = await AH.api('POST', '/api/notes/archive', { text: pad.ta.value, base: pad.base });
       pad.ta.value = ''; pad.saved = ''; pad.base = r.scratch.updated; pad.dirty = false;
+      drawFiles([]);
       mark('Saved to the archive. New note started.');
       pad.ta.focus();
     } catch (e) { AH.toast(e.message); }

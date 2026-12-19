@@ -1,8 +1,11 @@
 package app.adminhelper.phone;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -45,6 +48,11 @@ final class Net {
     }
 
     static Reply call(String host, int port, String fingerprint, String token, String method, String path, String body) throws IOException {
+        return call(host, port, fingerprint, token, method, path, body, null);
+    }
+
+    /** body is JSON; file (a POST) is sent as it is. At most one of them is set. */
+    static Reply call(String host, int port, String fingerprint, String token, String method, String path, String body, File file) throws IOException {
         HttpsURLConnection c = (HttpsURLConnection) new URL("https", host, port, path).openConnection(java.net.Proxy.NO_PROXY);
         try {
             SSLContext tls = SSLContext.getInstance("TLS");
@@ -57,7 +65,7 @@ final class Net {
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);
         c.setConnectTimeout(3000);
-        c.setReadTimeout(20000);
+        c.setReadTimeout(file == null ? 20000 : 60000);
         try {
             c.setRequestMethod(method);
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
@@ -67,6 +75,15 @@ final class Net {
                 c.setRequestProperty("Content-Type", "application/json");
                 c.setFixedLengthStreamingMode(b.length);
                 c.getOutputStream().write(b);
+            } else if (file != null) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/octet-stream");
+                c.setFixedLengthStreamingMode(file.length());
+                try (InputStream in = new FileInputStream(file)) {
+                    OutputStream out = c.getOutputStream();
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                }
             }
             int code = c.getResponseCode();
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();

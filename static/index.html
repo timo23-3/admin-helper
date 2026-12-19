@@ -112,6 +112,9 @@
           <button id="attach" class="icon-btn" title="Attach files (or drop them here)" aria-label="Attach files">
             <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2L9.8 17.5a1.8 1.8 0 0 1-2.6-2.6l8-8"/></svg>
           </button>
+          <button id="phone-add" class="icon-btn" title="Add photos or speak with your phone" aria-label="Add with your phone">
+            <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+          </button>
           <span class="hint">Enter to send · Shift+Enter for a new line</span>
           <button id="model-btn" class="model-chip" title="Model and effort for this chat"></button>
           <button id="sched-btn" class="icon-btn" title="Schedule: send when the limit resets, or at a time" aria-label="Schedule">
@@ -189,6 +192,12 @@
   </div>
 </div>
 
+<dialog id="phone-add-box" aria-labelledby="phone-add-title">
+  <h2 id="phone-add-title"></h2>
+  <div id="phone-add-qr"></div>
+  <p id="phone-add-text"></p>
+  <div class="row"><button id="phone-add-set" type="button" hidden>Open Settings</button><button id="phone-add-close" type="button">Close</button></div>
+</dialog>
 <dialog id="settings">
   <form method="dialog" class="dlg-head">
     <h2>Settings</h2>

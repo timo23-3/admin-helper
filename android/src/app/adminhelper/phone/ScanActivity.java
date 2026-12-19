@@ -48,7 +48,8 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
         view = new TextureView(this);
         root.addView(view);
         hint = new TextView(this);
-        hint.setText("Mac: Admin Helper → Settings → Phone → Connect a phone. Point the camera at the code.");
+        hint.setText(getIntent().getBooleanExtra("paired", false) ? "On the Mac, press the phone button in a chat or a note. Point the camera at the code."
+                : "Mac: Admin Helper → Settings → Phone → Connect a phone. Point the camera at the code.");
         hint.setTextColor(Color.WHITE);
         hint.setTextSize(16);
         hint.setGravity(Gravity.CENTER);
@@ -158,7 +159,12 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
             return;  // closed meanwhile
         }
         if (text == null) return;
-        if (!text.startsWith("adminhelper://pair?")) { runOnUiThread(() -> hint.setText("That is another QR code. Scan the one in Admin Helper → Settings → Phone.")); return; }
+        boolean paired = getIntent().getBooleanExtra("paired", false);
+        if (!text.startsWith(paired ? "adminhelper://open?" : "adminhelper://pair?")) {
+            runOnUiThread(() -> hint.setText(paired ? "That is another QR code. On the Mac, press the phone button in a chat or a note and scan the code it shows."
+                    : "That is another QR code. Scan the one in Admin Helper → Settings → Phone."));
+            return;
+        }
         done = true;
         runOnUiThread(() -> { setResult(RESULT_OK, new Intent().putExtra("link", text)); finish(); });
     }

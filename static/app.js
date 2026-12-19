@@ -786,7 +786,10 @@
     try {
       await ensureChat();
       const paths = await uploadFiles();
-      await api('POST', '/api/chats/' + S.cur.id + '/send', { text, files: paths });
+      const sentId = S.cur.id, seqBefore = S.seq, countBefore = S.cur.messages.length;
+      await api('POST', '/api/chats/' + sentId + '/send', { text, files: paths });
+      // Safety net: if the live stream did not deliver the new message (stale stream), reload the chat.
+      setTimeout(() => { if (S.cur && S.cur.id === sentId && S.seq === seqBefore && S.cur.messages.length === countBefore) openChat(sentId, true); }, 2500);
       input.value = ''; autosize();
       S.files = []; renderFiles(); persistDrafts();
       S.stick = true;
@@ -1052,11 +1055,12 @@
     if (!p) { box.append(el('p', 'muted', 'Not available yet: the helper restarts itself once no reply is running.')); return; }
     if (!p.address) box.append(el('p', 'muted', 'This Mac is not on a Wi-Fi or local network right now.'));
     else if (p.devices.length) {
-      const row = el('div', 'acct', '<span class="em">This network</span><span class="host">' + (p.allowed ? 'your phone can connect here' : 'not allowed: your phone can’t connect here') + '</span>');
+      const row = el('div', 'acct', '<span class="em">This network</span><span class="host">' + (p.allowed ? 'your phone can connect here' : '<b class="warn">not allowed: your phone can’t connect here until you press Allow</b>') + '</span>');
       const b = el('button', '', p.allowed ? 'Stop allowing' : 'Allow');
       b.type = 'button';
       b.onclick = async () => {
-        if (!p.allowed && !confirm('Allow phone connections on this network? Do this only on networks you trust, like your home Wi-Fi.')) return;
+        if (!confirm(p.allowed ? 'Stop allowing phone connections on this network? Your phone can’t reach this Mac here until you allow it again.'
+          : 'Allow phone connections on this network? Do this only on networks you trust, like your home Wi-Fi.')) return;
         try { await api('POST', '/api/phone/network', { allow: !p.allowed }); } catch (e) { toast(e.message); }
         loadPhone();
       };
@@ -1089,6 +1093,25 @@
       PHONE.timer = setInterval(loadPhone, 2000);
     } catch (e) { toast(e.message, 5000); }
   };
+  /** Show a code that opens the chat on the screen, or a note ({note: id}), on the connected phone. It holds no secret. */
+  async function phoneAdd(what) {
+    try {
+      const p = await api('GET', '/api/phone');
+      const ok = p.devices.length && p.address && p.allowed, note = what && what.note;
+      let link = '';
+      if (ok) { if (!note) await ensureChat(); link = 'adminhelper://open?' + (note ? 'note=' + note : 'chat=' + S.cur.id); }
+      $('#phone-add-title').textContent = ok ? (note ? 'Add to this note with your phone' : 'Add to this chat with your phone') : 'Your phone can’t connect yet';
+      $('#phone-add-qr').innerHTML = '';
+      if (ok) { const q = window.qrcode(0, 'M'); q.addData(link); q.make(); $('#phone-add-qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 16, scalable: true }); }
+      $('#phone-add-text').textContent = ok ? 'Scan it with the phone’s camera, or with the scan button in the Admin Helper app. Then take a photo, choose files or speak.'
+        : !p.devices.length ? 'Connect it once in Settings → Phone.' : !p.address ? 'This Mac is not on a Wi-Fi or local network right now.' : 'Phone connections are not allowed on this network. You can allow them in Settings → Phone.';
+      $('#phone-add-set').hidden = !!ok;
+      $('#phone-add-box').showModal();
+    } catch (e) { toast(e.message); }
+  }
+  $('#phone-add').onclick = () => phoneAdd();
+  $('#phone-add-close').onclick = () => $('#phone-add-box').close();
+  $('#phone-add-set').onclick = () => { $('#phone-add-box').close(); openSettings(); };
   $('#phone-copy').onclick = () => copyText(PHONE.link || '').then(() => toast('Code copied'));
   $('#settings').addEventListener('close', closePairing);
 
@@ -1182,7 +1205,7 @@
   });
 
   // used by todo.js (to-do panel and the Catch-up chat)
-  window.AH = { api, toast, setting: (k) => (S.settings || {})[k],
+  window.AH = { api, toast, phoneAdd, setting: (k) => (S.settings || {})[k],
     locale: () => (S.settings && S.settings.locale) || 'en-GB', newChat, fill: (t) => { input.value = t; autosize(); updateComposer(); input.focus(); } };
 
   if (new URLSearchParams(location.search).has('settings')) openSettings();  // for screenshots

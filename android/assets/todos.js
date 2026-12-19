@@ -53,7 +53,7 @@
   // ---- list
   function draw() {
     const d = T.data, box = $('#todo-main');
-    $('#todo-net').textContent = S.online === false ? 'Mac not reachable' + (S.at ? ' · as of ' + Ph.clock(S.at) : '') + ' · changes need the Mac' : '';
+    $('#todo-net').textContent = Ph.netText(' · changes need the Mac');
     const open = items().filter((i) => i.status === 'open')
       .sort((x, y) => ((x.order ?? 1e9) - (y.order ?? 1e9)) || (x.due || '9999').localeCompare(y.due || '9999') || y.created - x.created);
     const closed = items().filter((i) => i.status !== 'open').sort((x, y) => (y.closed || 0) - (x.closed || 0));
@@ -121,6 +121,14 @@
     return true;
   }
 
+  // the first message of a chat about a to-do, the same as on the Mac
+  function askText(it) {
+    const src = [it.source, it.from, it.ref].filter(Boolean).join(', ');
+    return 'Help me with this to-do: ' + it.text + (it.due ? ' (due ' + fmtDay(it.due) + ')' : '') + (notYet(it) ? '\nNot yet: ' + notYetLabel(it) : '') +
+      (it.notes ? '\nNotes: ' + it.notes : '') + (src ? '\nSource: ' + src : '') +
+      '\n(To-do #' + it.id + ' on my list: tick it off with `todo done ' + it.id + '` when it is done.)';
+  }
+
   // ---- add / edit sheet
   function field(label, node) { const w = el('div'); w.append(el('label', '', label), node); return w; }
   function sheet(it) {
@@ -158,6 +166,8 @@
     const save = el('button', 'primary', it ? 'Save' : 'Add'); save.type = 'submit';
     form.append(save);
     if (it) {
+      const ask = el('button', '', 'Ask the helper'); ask.type = 'button'; ask.onclick = () => { close(); Ph.ask(askText(it)); };
+      form.append(ask);
       const acts = el('div', 'row');
       const chat = it.chat && Ph.chats().find((c) => c.id === it.chat);
       if (chat) { const o = el('button', '', 'Open its chat'); o.type = 'button'; o.onclick = () => { close(); Ph.openChat({ id: chat.id, title: chat.title }); }; acts.append(o); }

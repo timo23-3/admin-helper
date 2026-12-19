@@ -461,5 +461,13 @@ button.sched-opt:hover { background: var(--hover); }
 
 /* Settings → Phone */
 #phone-qr { width: 230px; border-radius: 12px; overflow: hidden; background: #fff; }
-#phone-qr svg { display: block; width: 100%; height: auto; }
+#phone-qr svg { stroke: none; display: block; width: 100%; height: auto; }
 #phone-copy { color: var(--accent); text-decoration: underline; font-size: inherit; }
+
+/* a code that opens this chat or note on the phone */
+#phone-add-box { width: min(380px, 92vw); padding: 22px; text-align: center; }
+#phone-add-box h2 { font-size: 17px; } #phone-add-box p { color: var(--muted); font-size: 13.5px; margin: 10px 0 16px; }
+#phone-add-qr svg { stroke: none; width: 220px; height: 220px; border-radius: 12px; margin-top: 14px; }
+#phone-add-box .row { display: flex; justify-content: center; gap: 8px; } #phone-add-box .row button { padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; }
+
+.warn { color: var(--danger); }

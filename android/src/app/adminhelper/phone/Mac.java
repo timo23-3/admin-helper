@@ -7,6 +7,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -47,18 +48,26 @@ final class Mac {
     }
 
     /** One authorised request. 401 means this phone was disconnected on the Mac. */
-    static String call(Context c, String method, String path, String body) throws Exception {
+    static String call(Context c, String method, String path, String body) throws Exception { return call(c, method, path, body, null); }
+
+    /** Send one picked file to a chat (its upload folder) or a note on the Mac (kind: chats, notes). Returns the Mac's answer. */
+    static JSONObject upload(Context c, String kind, String id, String name, File file) throws Exception {
+        if (!kind.matches("chats|notes") || !id.matches("\\w+")) throw new Refused("not allowed");
+        return new JSONObject(call(c, "POST", "/v1/" + kind + "/" + id + "/upload?name=" + Uri.encode(name), null, file));
+    }
+
+    private static String call(Context c, String method, String path, String body, File file) throws Exception {
         JSONObject p = Store.load(c, Store.PAIRING);
         if (!p.has("token")) throw new Gone();
         String host = p.getString("host"), fp = p.getString("fp"), token = p.getString("token");
         int port = p.getInt("port");
         Net.Reply r;
         try {
-            r = Net.call(host, port, fp, token, method, path, body);
+            r = Net.call(host, port, fp, token, method, path, body, file);
         } catch (IOException e) {  // off, elsewhere, or it has a new address. Asking twice is safe: every message has an id
             Finder.Found f = Finder.find(c, fp);
             if (f == null || (f.host.equals(host) && f.port == port)) throw e;
-            r = Net.call(f.host, f.port, fp, token, method, path, body);  // only the pinned Mac gets past the handshake
+            r = Net.call(f.host, f.port, fp, token, method, path, body, file);  // only the pinned Mac gets past the handshake
             synchronized (Store.LOCK) {
                 JSONObject now = Store.load(c, Store.PAIRING);
                 if (token.equals(now.optString("token"))) Store.save(c, Store.PAIRING, now.put("host", f.host).put("port", f.port));
@@ -103,20 +112,20 @@ final class Mac {
     }
 
     private static void trim(JSONObject cache) throws Exception {
-        while (cache.length() > CACHED_CHATS + 4) {
+        while (cache.length() > CACHED_CHATS + 5) {
             String old = null;
             long at = Long.MAX_VALUE;
             for (java.util.Iterator<String> i = cache.keys(); i.hasNext(); ) {
                 String k = i.next();
                 long t = cache.getJSONObject(k).optLong("at");
-                if (!k.equals("/v1/chats") && !k.equals("/v1/todos") && !k.equals("/v1/notes") && !k.equals("/v1/notes/scratch") && t < at) { at = t; old = k; }
+                if (!k.equals("/v1/chats") && !k.equals("/v1/todos") && !k.equals("/v1/notes") && !k.equals("/v1/notes/scratch") && !k.equals("/v1/settings") && t < at) { at = t; old = k; }
             }
             if (old == null) return;
             cache.remove(old);
         }
     }
 
-    // ---- outbox: {items: [{id, chat | local, text, at, title?, error?}], chats: {local: chat id on the Mac}}
+    // ---- outbox: {items: [{id, chat | local, text, at, title?, files?, error?}], chats: {local: chat id on the Mac}}
 
     static JSONObject outbox(Context c) throws Exception {
         JSONObject o = Store.load(c, Store.OUTBOX);
@@ -125,10 +134,11 @@ final class Mac {
         return o;
     }
 
-    static String add(Context c, String chat, String local, String title, String text) throws Exception {
+    static String add(Context c, String chat, String local, String title, String text, JSONArray files) throws Exception {
         String id = UUID.randomUUID().toString();
         synchronized (Store.LOCK) {
             JSONObject o = outbox(c), it = new JSONObject().put("id", id).put("text", text).put("title", title).put("at", System.currentTimeMillis());
+            if (files != null && files.length() > 0) it.put("files", files);  // names on the Mac, they are uploaded already
             if (chat != null && !chat.isEmpty()) it.put("chat", chat); else it.put("local", local);
             o.getJSONArray("items").put(it);
             Store.save(c, Store.OUTBOX, o);
@@ -162,6 +172,7 @@ final class Mac {
                 JSONObject it = items.getJSONObject(i);
                 if (it.has("error")) continue;
                 JSONObject x = new JSONObject().put("id", it.getString("id")).put("text", it.getString("text"));
+                if (it.has("files")) x.put("files", it.getJSONArray("files"));
                 send.put(it.has("chat") ? x.put("chat", it.getString("chat")) : x.put("local", it.getString("local")));
             }
             if (send.length() > 0) {

@@ -1846,6 +1846,108 @@ def stop_turn(chat):
     threading.Thread(target=hard, daemon=True).start()
 
 
+# ---------------------------------------------------------------- actions shared by the Mac app and the phone (phone.py)
+def settings_save(b):
+    s = settings()
+    for k in SETTING_VALUES:
+        if k in b:
+            if b[k] not in SETTING_VALUES[k]:
+                raise ValueError(f'invalid value for {k}')
+            s[k] = b[k]
+    write_json(SETTINGS_PATH, s)
+    return s
+
+
+def tracker_check():
+    """Start a Catch-up check unless one is running. Returns (chat, started)."""
+    c = tracker_chat()
+    if c.proc is not None:
+        return c, False
+    # Each check starts a fresh Claude session (the to-do list holds the state), so checks don't
+    # re-read all earlier checks. Follow-up questions in the chat resume the latest check.
+    if c.data.get('session_started'):
+        c.data['session_id'] = str(uuid.uuid4())
+        c.data['session_started'] = False
+    start_turn(c, TRACKER_CHECK, [])
+    return c, True
+
+
+def sched_add(c, text, files, mode, at=None, window=None):
+    """Schedule a message for a time (mode 'time', at = timestamp) or for when the limit resets."""
+    if not text and not files:
+        raise ValueError('empty message')
+    if mode == 'time':
+        try:
+            at = float(at)
+        except (TypeError, ValueError):
+            raise ValueError('at must be a timestamp')
+        if not at >= time.time() - 60:
+            raise ValueError('That time is in the past')
+        if at > time.time() + 366 * 86400:
+            raise ValueError('That time is more than a year away')
+        window = None
+    else:
+        r = limit_reset_fresh(window)
+        if not r:
+            raise ValueError("Don't know when the limit resets yet: refresh the usage first, then try again")
+        at, window = r[0] + SCHED_GRACE, r[1]
+    item = {'id': uuid.uuid4().hex[:8], 'text': text or '(see attached files)', 'files': files, 'at': at,
+            'mode': 'time' if mode == 'time' else 'reset', 'window': window, 'tries': 0, 'created': time.time()}
+    sched_put(c, item)
+    return item
+
+
+def upload_path(c, name):
+    """A free path in the chat's upload folder for a file called name."""
+    name = re.sub(r'[^\w .()-]', '_', os.path.basename(str(name or '')))[:120].lstrip('.') or 'file'
+    d = os.path.join(UPLOADS, c.id)
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, name)
+    stem, ext = os.path.splitext(path)
+    i = 2
+    while os.path.exists(path):
+        path = f'{stem} ({i}){ext}'
+        i += 1
+    return path
+
+
+def chat_edit(c, b):
+    """Rename, move, pin, delete (softly) or restore a chat, or set its own model/effort."""
+    if 'category' in b and b['category'] not in CATEGORIES:
+        raise ValueError('unknown category')
+    if b.get('model', '') not in MODELS or b.get('effort', '') not in EFFORTS:
+        raise ValueError('unknown model or effort')
+    if 'title' in b:
+        c.data['title_manual'] = True  # automatic naming never overwrites the user's own title
+        c.emit({'t': 'title', 'title': short(str(b['title']), 80) or 'Untitled'}, save=True)
+    if b.get('deleted'):
+        stop_turn(c)
+    with c.lock:
+        if 'category' in b:
+            c.data['category'] = b['category']
+        if 'deleted' in b:  # soft delete: the chat moves to the Deleted section; chat_purge removes it for good
+            c.data['deleted'] = time.time() if b['deleted'] else None
+        if 'pinned' in b:
+            c.data['pinned'] = bool(b['pinned'])
+        for k in ('model', 'effort'):  # '' = the default for this kind of chat
+            if k in b:
+                c.data[k] = b[k] or None
+        c.save()
+    return {**c.summary(), 'model': c.data.get('model'), 'effort': c.data.get('effort')}
+
+
+def chat_purge(c):
+    """Remove a chat and its uploaded files for good."""
+    stop_turn(c)
+    with CHATS_LOCK:
+        CHATS_BY_ID.pop(c.id, None)
+    try:
+        os.remove(c.path())
+    except FileNotFoundError:
+        pass
+    shutil.rmtree(os.path.join(UPLOADS, c.id), ignore_errors=True)
+
+
 # ---------------------------------------------------------------- http
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
         '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.json': 'application/json'}
@@ -1967,10 +2069,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             while True:
                 with c.lock:
-                    if c.seq <= after:
+                    if c.seq == after:
                         c.lock.wait(timeout=15)
                     first = c.ops[0]['seq'] if c.ops else c.seq + 1
-                    if after < c.seq and after < first - 1:
+                    if after > c.seq or (after < c.seq and after < first - 1):  # after > seq: server restarted, seq began again at 0
                         pending = None  # missed ops: tell the client to reload
                     else:
                         pending = [o for o in c.ops if o['seq'] > after]
@@ -2013,14 +2115,10 @@ class Handler(BaseHTTPRequestHandler):
             refresh_usage()
             return self.send(200, usage_view())
         if p == '/api/settings':
-            s = settings()
-            for k in SETTING_VALUES:
-                if k in b:
-                    if b[k] not in SETTING_VALUES[k]:
-                        return self.send(400, {'error': f'invalid value for {k}'})
-                    s[k] = b[k]
-            write_json(SETTINGS_PATH, s)
-            return self.send(200, s)
+            try:
+                return self.send(200, settings_save(b))
+            except ValueError as e:
+                return self.send(400, {'error': str(e)})
         if p == '/api/open':
             path = os.path.realpath(os.path.expanduser(b.get('path', '')))
             if not path.startswith(HOME + os.sep) or not os.path.exists(path):
@@ -2035,16 +2133,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith('/api/notes/'):  # scratch pad and archived notes: /scratch, /archive, /<id>
             return self.notes_post(p[len('/api/notes/'):], b)
         if p in ('/api/tracker', '/api/tracker/check'):  # open the Catch-up chat; /check also starts a check
-            c = tracker_chat()
-            started = False
-            if p.endswith('/check') and c.proc is None:
-                # Each check starts a fresh Claude session (the to-do list holds the state), so checks don't
-                # re-read all earlier checks. Follow-up questions in the chat resume the latest check.
-                if c.data.get('session_started'):
-                    c.data['session_id'] = str(uuid.uuid4())
-                    c.data['session_started'] = False
-                start_turn(c, TRACKER_CHECK, [])
-                started = True
+            c, started = tracker_check() if p.endswith('/check') else (tracker_chat(), False)
             return self.send(200, {'id': c.id, 'started': started})
         if p == '/api/approvals':  # from bin/gate: a tool call set to Ask
             return self.send(200, approval_request(b))
@@ -2098,25 +2187,10 @@ class Handler(BaseHTTPRequestHandler):
                 f = os.path.join(UPLOADS, c.id, os.path.basename(str(n)))
                 if os.path.isfile(f) and f not in files:
                     files.append(f)
-            if not text and not files:
-                return self.send(400, {'error': 'empty message'})
-            if b.get('mode') == 'time':
-                try:
-                    at = float(b.get('at'))
-                except (TypeError, ValueError):
-                    return self.send(400, {'error': 'at must be a timestamp'})
-                if at < time.time() - 60:
-                    return self.send(400, {'error': 'That time is in the past'})
-                win = None
-            else:
-                r = limit_reset_fresh(b.get('window'))
-                if not r:
-                    return self.send(409, {'error': "Don't know when the limit resets yet: click the usage bar at the bottom left, then try again"})
-                at, win = r[0] + SCHED_GRACE, r[1]
-            item = {'id': uuid.uuid4().hex[:8], 'text': text or '(see attached files)', 'files': files, 'at': at,
-                    'mode': 'time' if b.get('mode') == 'time' else 'reset', 'window': win, 'tries': 0, 'created': time.time()}
-            sched_put(c, item)
-            return self.send(200, item)
+            try:
+                return self.send(200, sched_add(c, text, files, b.get('mode'), b.get('at'), b.get('window')))
+            except ValueError as e:
+                return self.send(400, {'error': str(e)})
         m = re.fullmatch(r'/api/chats/(\w+)/(send|stop|upload)', p)
         if m:
             c = CHATS_BY_ID.get(m.group(1))
@@ -2138,15 +2212,7 @@ class Handler(BaseHTTPRequestHandler):
                 stop_turn(c)
                 return self.send(200, {'ok': True})
             if action == 'upload':
-                name = re.sub(r'[^\w .()-]', '_', os.path.basename(b.get('name') or 'file'))[:120] or 'file'
-                d = os.path.join(UPLOADS, c.id)
-                os.makedirs(d, exist_ok=True)
-                path = os.path.join(d, name)
-                stem, ext = os.path.splitext(path)
-                i = 2
-                while os.path.exists(path):
-                    path = f'{stem} ({i}){ext}'
-                    i += 1
+                path = upload_path(c, b.get('name'))
                 with open(path, 'wb') as f:
                     f.write(base64.b64decode(b.get('data') or ''))
                 return self.send(200, {'path': path, 'name': os.path.basename(path)})
@@ -2156,6 +2222,17 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/notes/scratch|archive|<id> {text, base}: save, or keep the scratch pad as an archived note."""
         base = b.get('base') if isinstance(b.get('base'), int) and not isinstance(b.get('base'), bool) else None
         try:
+            m = re.fullmatch(r'(\w+)/files(?:/(\w+)/(open|delete))?', what)  # pictures and files of a note
+            if m and m.group(3) == 'open':
+                subprocess.Popen(['open', notes.file_path(m.group(1), m.group(2))])
+                return self.send(200, {'ok': True})
+            if m and m.group(3):
+                return self.send(200, notes.remove_file(m.group(1), m.group(2)))
+            if m:
+                path = notes.temp_file()
+                with open(path, 'xb') as f:
+                    f.write(base64.b64decode(b.get('data') or ''))
+                return self.send(200, notes.add_file(m.group(1), b.get('name'), path))
             if what == 'archive':
                 kept, fresh = notes.archive(b.get('text'), base)
                 return self.send(200, {'note': kept, 'scratch': fresh})
@@ -2182,36 +2259,10 @@ class Handler(BaseHTTPRequestHandler):
         c = m and CHATS_BY_ID.get(m.group(1))
         if not c:
             return self.send(404, {'error': 'not found'})
-        b = self.body()
-        if 'title' in b:
-            c.data['title_manual'] = True  # automatic naming never overwrites the user's own title
-            c.emit({'t': 'title', 'title': short(b['title'], 80) or 'Untitled'}, save=True)
-        if 'category' in b:
-            if b['category'] not in CATEGORIES:
-                return self.send(400, {'error': 'unknown category'})
-            c.data['category'] = b['category']
-            with c.lock:
-                c.save()
-        if 'deleted' in b:  # soft delete: the chat moves to the sidebar's Deleted section; DELETE removes it for good
-            if b['deleted']:
-                stop_turn(c)
-            c.data['deleted'] = time.time() if b['deleted'] else None
-            with c.lock:
-                c.save()
-        if 'pinned' in b:
-            c.data['pinned'] = bool(b['pinned'])
-            with c.lock:
-                c.save()
-        if 'model' in b or 'effort' in b:  # this chat's own model/effort ('' = the default for its kind)
-            if b.get('model', '') not in MODELS or b.get('effort', '') not in EFFORTS:
-                return self.send(400, {'error': 'unknown model or effort'})
-            for k in ('model', 'effort'):
-                if k in b:
-                    c.data[k] = b[k] or None
-            with c.lock:
-                c.save()
-            return self.send(200, {**c.summary(), 'model': c.data.get('model'), 'effort': c.data.get('effort')})
-        return self.send(200, c.summary())
+        try:
+            return self.send(200, chat_edit(c, self.body()))
+        except ValueError as e:
+            return self.send(400, {'error': str(e)})
 
     def do_DELETE(self):
         if not self.host_ok() or not self.authed():
@@ -2241,14 +2292,7 @@ class Handler(BaseHTTPRequestHandler):
         c = m and CHATS_BY_ID.get(m.group(1))
         if not c:
             return self.send(404, {'error': 'not found'})
-        stop_turn(c)
-        with CHATS_LOCK:
-            CHATS_BY_ID.pop(c.id, None)
-        try:
-            os.remove(c.path())
-        except FileNotFoundError:
-            pass
-        shutil.rmtree(os.path.join(UPLOADS, c.id), ignore_errors=True)
+        chat_purge(c)
         return self.send(200, {'ok': True})
 
 
@@ -2262,7 +2306,10 @@ def main():
     phone.start({'data': DATA, 'port': PORT + 1, 'bind': os.environ.get('ADMINHELPER_PHONE_BIND'), 'chats': CHATS_BY_ID,
                  'read_json': read_json, 'write_json': write_json, 'new_chat': new_chat, 'short': short,
                  'wait_credits': wait_credits, 'sched_act': sched_act, 'stop_turn': stop_turn, 'usage_view': usage_view,
-                 'todos_view': todos_view, 'todo_add': todo_add, 'todo_edit': todo_edit, 'todo_remove': todo_remove})
+                 'todos_view': todos_view, 'todo_add': todo_add, 'todo_edit': todo_edit, 'todo_remove': todo_remove,
+                 'uploads': UPLOADS, 'settings': settings, 'settings_save': settings_save, 'setting_values': SETTING_VALUES,
+                 'run_choice': run_choice, 'refresh_usage': refresh_usage, 'tracker_check': tracker_check,
+                 'sched_add': sched_add, 'upload_path': upload_path, 'chat_edit': chat_edit, 'chat_purge': chat_purge})
     srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
     srv.daemon_threads = True
     print(f'Admin Helper on http://127.0.0.1:{PORT}  (claude: {CLAUDE})', flush=True)

@@ -9,6 +9,8 @@
     open: null,                  // an archived note being edited
     list: null, q: '', found: null,
     built: '',                   // which screen is in the DOM: scratch | list | note
+    queue: [],                   // pictures not on the Mac yet: {key, name, note}
+    sending: false,
     dirty: false, saving: false, again: false, timer: 0, retry: 0, status: '',
   };
   const body = () => $('#note-body');
@@ -59,6 +61,56 @@
     return !N.dirty;
   }
 
+  // ---- pictures and files: sent to the Mac at once, or as soon as it can be reached again (while the app runs)
+  function drawFiles() {
+    const t = cur(), box = body().querySelector('.note-files');
+    if (!box) return;
+    const now = JSON.stringify([t && t.id, t && t.files, N.queue, S.online === false]);
+    if (box.dataset.now === now) return;
+    box.dataset.now = now; box.textContent = '';
+    for (const f of (t && t.files) || []) {
+      const b = el('button', 'nfile'); b.setAttribute('aria-label', f.name);
+      if (f.thumb) { const i = el('img'); i.src = f.thumb; i.alt = ''; b.append(i); } else b.append(el('span', '', f.name));
+      b.onclick = () => Ph.actions(f.name, [['trash', 'Remove from the note', async () => { take(t, await call('post', { path: '/v1/notes/' + t.id + '/files/' + f.id + '/delete' })); }, { bad: true, sure: 'Really remove it? Tap again' }]]);
+      box.append(b);
+    }
+    for (const q of N.queue.filter((x) => t && x.note === t.id)) box.append(el('span', 'nfile wait', S.online === false ? 'Waiting for the Mac' : 'Sending…'));
+    box.hidden = !box.childElementCount;
+  }
+  function take(t, r) { t.files = r.files; N.list = null; drawFiles(); }
+  async function sendFiles() {
+    if (N.sending) return;
+    N.sending = true;
+    try {
+      while (N.queue.length) {
+        const q = N.queue[0];
+        try {
+          const r = await call('upload', { key: q.key, kind: 'notes', id: q.note });
+          N.queue.shift(); call('unpick', { key: q.key });
+          const t = cur(); if (t && t.id === q.note) take(t, r);
+        } catch (e) {
+          if (e.offline) { S.online = false; chrome(); break; }
+          N.queue.shift(); call('unpick', { key: q.key }); Ph.toast(q.name + ': ' + e.message);
+        }
+        drawFiles();
+      }
+    } finally { N.sending = false; drawFiles(); }
+  }
+  function addBar(bar) {
+    const p = el('button', 'icon'), m = el('button', 'icon');
+    p.append(Ph.icon('camera')); p.setAttribute('aria-label', 'Add a picture or file'); p.onclick = () => Ph.actions('', Ph.inputs().slice(0, 2));
+    m.append(Ph.icon('mic')); m.setAttribute('aria-label', 'Speak'); m.onclick = Ph.speak;
+    bar.prepend(p, m);
+  }
+  const strip = () => { const d = el('div', 'note-files'); d.hidden = true; return d; };
+  /** Open the scratch pad or one archived note from another section. */
+  Ph.openNote = async (id) => {
+    if (N.dirty && !await flush()) { Ph.toast('Your last note isn’t saved yet. Try again when the Mac can be reached.'); return; }
+    N.open = null; N.built = ''; N.tab = id === 'scratch' ? 'scratch' : 'archive';
+    if (S.view !== 'notes') Ph.tab('notes'); else { show(); Ph.refresh(); }
+    if (id !== 'scratch') await openNote(id);
+  };
+
   // ---- screens
   function showScratch() {
     const b = body(); b.textContent = '';
@@ -70,13 +122,14 @@
     const st = el('span', 'note-status', N.status);
     const ar = el('button', 'primary', 'Save and start new');
     ar.onclick = archive;
-    bar.append(st, ar);
-    b.append(box, bar);
-    N.built = 'scratch';
+    bar.append(st, ar); addBar(bar);
+    b.append(box, strip(), bar);
+    N.built = 'scratch'; drawFiles();
   }
   async function archive() {
     const box = ta(); if (!box || !N.scratch) return;
-    if (!box.value.trim()) { Ph.toast('The note is empty'); return; }
+    if (N.queue.length) { Ph.toast('Wait until the pictures are on the Mac'); return; }
+    if (!box.value.trim() && !(N.scratch.files || []).length) { Ph.toast('The note is empty'); return; }
     try {
       clearTimeout(N.timer);
       const r = await call('post', { path: '/v1/notes/archive', body: { text: box.value, base: N.scratch.updated } });
@@ -131,9 +184,9 @@
     const box = el('textarea', 'pad'); box.value = N.open.text;
     box.oninput = edited;
     box.onblur = () => { if (N.dirty) flush(); };
-    b.append(box, el('div', 'note-bar', ''));
-    b.lastChild.append(el('span', 'note-status', N.status));
-    N.built = 'note';
+    b.append(box, strip(), el('div', 'note-bar', ''));
+    b.lastChild.append(el('span', 'note-status', N.status)); addBar(b.lastChild);
+    N.built = 'note'; drawFiles();
     chrome();
   }
   async function closeNote() {
@@ -163,7 +216,7 @@
     $('#note-seg').hidden = inNote;
     $('#note-title').textContent = inNote ? (N.open.text.trim().split('\n')[0].slice(0, 60) || 'Note') : 'Notes';
     for (const b of document.querySelectorAll('#note-seg button')) b.classList.toggle('on', b.dataset.n === N.tab);
-    $('#note-net').textContent = S.online === false ? 'Mac not reachable' + (S.at ? ' · as of ' + Ph.clock(S.at) : '') + ' · changes need the Mac' : '';
+    $('#note-net').textContent = Ph.netText(' · changes need the Mac');
   }
   function show() {
     chrome();
@@ -181,13 +234,21 @@
 
   Ph.views.notes = {
     async fetch(run) {
-      if (N.open) return;
+      if (N.queue.length) sendFiles();
+      if (N.open) {  // text is only taken over by saving; pictures may come from the Mac
+        const t = N.open, r = await call('get', { path: '/v1/notes/' + t.id });
+        if (run !== S.run || N.open !== t) return;
+        Ph.online(r);
+        if (r.data) t.files = r.data.files;
+        return;
+      }
       if (N.tab === 'scratch') {
         const r = await call('get', { path: '/v1/notes/scratch' });
         if (run !== S.run || S.view !== 'notes') return;
         Ph.online(r);
         const d = r.data;
         if (!d) return;
+        if (N.scratch) N.scratch.files = d.files;
         if (!N.scratch || (!N.dirty && !N.saving && d.updated !== N.scratch.updated)) {
           N.scratch = d;
           const b = ta();
@@ -200,7 +261,13 @@
         if (r.data) N.list = r.data.notes;
       }
     },
-    draw() { show(); if (N.built === 'list') drawList(); },
+    draw() { show(); if (N.built === 'list') drawList(); else drawFiles(); },
+    picked(key, name) {
+      const t = cur();
+      if (!t) { call('unpick', { key }); Ph.toast('Open a note first'); return; }
+      N.queue.push({ key, name, note: t.id }); drawFiles(); sendFiles();
+    },
+    heard(text) { const b = ta(); if (b && !b.disabled) Ph.insert(b, text); else Ph.toast('Open a note first'); },
     back() { if (N.open) { closeNote(); return true; } return false; },
     pause() { if (N.dirty) flush(); },
     leave() { if (N.dirty) flush(); },
