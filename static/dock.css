@@ -1,0 +1,93 @@
+/* Window area on the right (static/dock.js) and terminals (static/term.js) */
+#dock {
+  --side-now: var(--side-w);
+  --dw: max(280px, min(var(--dock-w, 360px), calc(100vw - var(--side-now) - 380px)));
+  position: relative; flex: none; width: var(--dw); min-height: 0; display: flex; background: var(--side); border-left: 1px solid var(--line);
+  margin-right: calc(-1 * var(--dw) - 1px); transition: margin-right .22s ease, visibility 0s .22s; visibility: hidden;
+}
+#app.side-closed #dock { --side-now: 0px; }
+#app.dock-open #dock { margin-right: 0; visibility: visible; transition: margin-right .22s ease; }
+#dock.still { transition: none !important; }
+#dock-panes { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#dock-panes.dk-row { flex-direction: row; }
+
+.dk-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.dk-body { flex: 1; min-height: 0; min-width: 0; position: relative; display: flex; }
+.dk-body > * { flex: 1; min-width: 0; }
+.dk-bar { flex: none; height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 8px; }
+.dk-pick { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; height: 30px; padding: 0 7px; border-radius: 8px; text-align: left; line-height: 1.2; }
+.dk-pick:hover, .dk-pick[aria-expanded] { background: var(--hover); }
+.dk-ic, .dk-chev { display: inline-flex; flex: none; color: var(--muted); }
+.dk-ic svg { width: 16px; height: 16px; }
+.dk-chev svg { width: 14px; height: 14px; }
+.dk-title { flex: none; font-size: 14px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.dk-sub { min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-btns { margin-left: auto; flex: none; display: flex; gap: 0; }
+.dk-btns .icon-btn { width: 28px; height: 28px; }
+.dk-btns svg { width: 16px; height: 16px; }
+
+/* resize handles: a thin line with a wide area to grab */
+#dock-grip { position: absolute; left: -5px; top: 0; bottom: 0; width: 9px; z-index: 8; cursor: col-resize; touch-action: none; }
+.dk-split { position: relative; flex: 0 0 1px; background: var(--line); cursor: row-resize; touch-action: none; z-index: 7; }
+.dk-split::before { content: ''; position: absolute; inset: -4px 0; }
+.dk-row > .dk-split { cursor: col-resize; }
+.dk-row > .dk-split::before { inset: 0 -4px; }
+#dock-grip::after, .dk-split::after { content: ''; position: absolute; background: var(--accent); opacity: 0; transition: opacity .12s .08s; pointer-events: none; }
+#dock-grip::after { left: 3px; width: 3px; top: 0; bottom: 0; }
+.dk-split::after { left: 0; right: 0; top: -1px; height: 3px; }
+.dk-row > .dk-split::after { top: 0; bottom: 0; left: -1px; right: auto; width: 3px; height: auto; }
+#dock-grip:hover::after, #dock-grip:focus-visible::after, .dk-split:hover::after, .dk-split:focus-visible::after,
+.dk-drag-x #dock-grip:active::after, .dk-split:active::after { opacity: .55; }
+#dock-grip:focus, .dk-split:focus { outline: none; }
+html.dk-drag-x, html.dk-drag-x * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }
+html.dk-drag-y, html.dk-drag-y * { cursor: row-resize !important; user-select: none; -webkit-user-select: none; }
+
+/* picker */
+.dk-menu {
+  position: absolute; top: 40px; left: 8px; z-index: 9; width: 290px; max-width: calc(100% - 16px); max-height: calc(100% - 48px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, .16); padding: 5px;
+}
+.dk-menu.right { left: auto; right: 8px; }
+.dk-m-head { font-size: 11.5px; font-weight: 600; color: var(--faint); padding: 5px 9px 3px; }
+.dk-m-row { display: flex; align-items: center; border-radius: 8px; }
+.dk-m-item { flex: 1; min-width: 0; width: 100%; display: flex; align-items: center; gap: 9px; padding: 6px 9px; border-radius: 8px; text-align: left; font-size: 14px; line-height: 1.3; }
+.dk-m-item svg { width: 16px; height: 16px; color: var(--muted); }
+.dk-m-row:hover, .dk-m-item.new:hover, .dk-m-item:focus-visible { background: var(--hover); outline: none; }
+.dk-m-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dk-m-t small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-m-on svg { color: var(--accent); }
+.dk-m-other { color: var(--faint); font-size: 11.5px; flex: none; }
+.dk-m-item.new { border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; margin-top: 4px; padding-top: 9px; padding-bottom: 8px; }
+.dk-m-end { width: 28px; height: 28px; margin-right: 4px; flex: none; }
+.dk-m-end svg { width: 15px; height: 15px; }
+.dk-m-end:hover { color: var(--danger); background: var(--danger-soft); }
+
+/* top-bar button */
+#term-btn { position: relative; }
+#term-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+#app.tight .top-btn .lbl, #app.tight .top-btn > span:not([id]) { display: none; }
+#app.tight .hint { font-size: 0; }   /* keeps the gap, drops the text that would wrap */
+
+/* narrow windows: the area slides over the chat */
+@media (max-width: 1100px) {
+  #dock { --dw: max(280px, min(var(--dock-w, 360px), calc(100vw - 48px))); position: fixed; right: 0; top: 0; height: 100vh; z-index: 6; margin-right: 0; transform: translateX(calc(100% + 1px)); transition: transform .22s ease, visibility 0s .22s; box-shadow: var(--shadow); }
+  #app.dock-open #dock { transform: none; transition: transform .22s ease; }
+}
+@media (max-width: 560px) { #dock { --dw: 100vw; } #dock-grip { display: none; } }
+
+/* full screen */
+#app.dock-full #main { display: none; }
+#app.dock-full #dock { flex: 1; width: auto; min-width: 0; position: relative; height: auto; z-index: auto; box-shadow: none; border-left: none; transform: none; transition: none; }
+#app.dock-full #dock-grip { display: none; }
+
+/* terminal */
+:root { --term-bg: #fdfcfa; }
+@media (prefers-color-scheme: dark) { :root { --term-bg: #171716; } }
+.term { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--term-bg); border-top: 1px solid var(--line); }
+.term-screen { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
+.term-screen .xterm { height: 100%; padding: 8px 2px 6px 12px; }
+.term-screen .xterm .xterm-viewport { background-color: transparent !important; }
+.term-end { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--side); font-size: 13px; color: var(--muted); }
+.term-end span { flex: 1; min-width: 120px; }
+.term-note { position: absolute; top: 8px; right: 14px; z-index: 3; padding: 2px 9px; border-radius: 999px; background: var(--side); border: 1px solid var(--line); font-size: 12px; color: var(--muted); pointer-events: none; }
+.term-tip { position: fixed; z-index: 20; max-width: 420px; padding: 4px 9px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; pointer-events: none; }

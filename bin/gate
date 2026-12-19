@@ -1,0 +1,108 @@
+#!/opt/homebrew/bin/python3 -I
+"""PreToolUse hook: applies the user's permission rules (permissions.py) to every tool call in Admin Helper.
+
+Claude Code runs this before each matching tool call; Claude itself can't skip it. It never *grants*
+anything: "allow" (or the user's OK on an Ask) just lets Claude Code's normal permission checks go on, and a
+Deny blocks the call. Ask shows a card with Allow / Deny in the chat and waits up to 10 minutes.
+Reads the hook event (JSON) on stdin; writes a decision only to deny.
+"""
+import json, os, sys, time, urllib.request, urllib.error
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import permissions as P  # noqa: E402
+
+ASK_TIMEOUT = 600
+
+
+def deny(reason):
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                             'permissionDecisionReason': reason}}))
+    sys.exit(0)
+
+
+def call(method, path, body=None, timeout=40):
+    port = os.environ.get('ADMIN_HELPER_PORT', '8765')
+    with open(os.path.join(ROOT, 'data', 'token')) as f:
+        token = f.read().strip()
+    req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={'X-Token': token, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b'{}')
+
+
+def ask(title, detail, keys):
+    chat = os.environ.get('ADMIN_HELPER_CHAT')
+    if not chat:   # not inside the app: let Claude Code ask the normal way (it denies in print mode)
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'ask',
+                                                 'permissionDecisionReason': title}}))
+        sys.exit(0)
+    try:
+        r = call('POST', '/api/approvals', {'chat': chat, 'title': title, 'detail': detail[:4000], 'keys': keys})
+        if r.get('decision') in ('allow', 'deny'):
+            return r['decision']
+        aid = r['id']
+        end = time.time() + ASK_TIMEOUT
+        while time.time() < end:
+            d = call('GET', f'/api/approvals/{aid}?wait=25').get('decision')
+            if d in ('allow', 'deny', 'expired'):
+                return d
+        call('POST', f'/api/approvals/{aid}/expire', {})
+        return 'expired'
+    except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+        deny(f'Could not ask the user ({e}); not done.')
+
+
+def main():
+    try:
+        ev = json.load(sys.stdin)
+    except ValueError:
+        deny('Permission check got no tool call.')
+    tool = ev.get('tool_name') or ''
+    inp = ev.get('tool_input') or {}
+    rules = P.load()['rules']
+    needs = []   # (key, what it does) that are set to Ask
+
+    if any(tool.startswith(x) for x in P.LOCKED_OFF):
+        deny('Browser and computer control are always off in Admin Helper.')
+    if tool == 'Bash':
+        cmd = str(inp.get('command') or '')
+        for key, what in P.bash_features(cmd):
+            if key == '!deny':
+                deny(what)
+            lvl = P.level(rules, key)
+            if lvl == 'deny':
+                deny(f'{P.feature_label(key)} is set to Deny in Admin Helper → Settings → Permissions. Tell the user; don\'t look for another way.')
+            if lvl == 'ask':
+                needs.append((key, what))
+        detail = cmd
+    elif tool in ('WebSearch', 'WebFetch'):
+        lvl = P.level(rules, 'web')
+        if lvl == 'deny':
+            deny('Web access is set to Deny in Admin Helper → Settings → Permissions.')
+        detail = str(inp.get('query') or inp.get('url') or '')
+    elif tool.startswith('mcp__'):
+        pre, name = P.split_tool(tool, P.load_seen())
+        key = f'connector:{pre}:{"read" if P.tool_kind(name) == "read" else "write"}'
+        lvl = P.level(rules, key)
+        if lvl == 'deny':
+            deny(f'{P.feature_label(key)} is set to Deny in Admin Helper → Settings → Permissions.')
+        if lvl == 'ask':
+            needs.append((key, name.replace('_', ' ')))
+        detail = json.dumps(inp, ensure_ascii=False, indent=1)
+    else:
+        sys.exit(0)
+
+    if not needs:
+        sys.exit(0)
+    what = ' and '.join(dict.fromkeys(w for _, w in needs))
+    title = 'Claude wants to ' + what if tool == 'Bash' else f'Claude wants to use {tool.split("__")[-1].replace("_", " ")} ({P.feature_label(needs[0][0]).split(" · ")[0]})'
+    d = ask(title, detail, [k for k, _ in needs])
+    if d != 'allow':
+        deny('the user said no.' if d == 'deny' else 'the user did not answer within 10 minutes, so it was not done.')
+    sys.exit(0)
+
+
+if __name__ == '__main__':
+    main()

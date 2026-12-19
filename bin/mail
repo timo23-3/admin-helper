@@ -1,0 +1,632 @@
+#!/opt/homebrew/bin/python3 -I
+"""Read the user's email through Mail Vault; drafts and sending only with the user's approval of each mail.
+
+  mail accounts [--test]                         configured accounts
+  mail recent [--days 7] [--account A] [--limit 40]     newest inbox mail
+  mail search [--account A] [--folder F] [--from X] [--to X] [--subject X]
+              [--text X] [--since YYYY-MM-DD] [--before YYYY-MM-DD] [--unseen] [--limit 40]
+              [--gmail-query "raw gmail search"]  (Gmail accounts only)
+  mail read ID [--html]                          full message (ID from search/recent)
+  mail attachments ID [--out DIR]                save all attachments, print their paths
+  mail flagged [--account A] [--inbox-only]      flagged/starred mail in every folder
+  mail todo [--days 30] [--account A]            what might be forgotten: flagged, unread and
+                                                 unanswered mail from real people (newsletters and
+                                                 notifications are listed separately, briefly)
+  mail folders [--account A]
+  mail draft --account A --to X --subject S (--body TEXT | --body-file F) [--cc X] [--reply-to ID] [--note TEXT]
+                                                 asks the user in a Mail Vault window (they can edit, then confirms
+                                                 with Touch ID); saved to Drafts only if they approve. Blocks
+                                                 until they decide: run it with a 10-minute timeout.
+  mail send  (same options as draft)             SENDS a mail, only if the user set "Send mail" to Ask in
+                                                 Settings → Permissions: Mail Vault shows the exact mail, they
+                                                 clicks Send and confirms with Touch ID. Only when the user asked
+                                                 to send it. Exit 5 = sending is set to Deny (or drafts, for draft).
+
+Folders: INBOX (default), or the aliases sent / drafts / trash / junk / all, or a real folder name.
+IDs look like gmail:INBOX:1234. Access goes through ../vault/mailvault, which alone holds the passwords
+(macOS Keychain, locked to it), forwards only read commands, and checks the user's root-owned permission rules.
+Accounts are connected in the Admin Helper app (Settings → Mail accounts).
+"""
+import argparse, base64, datetime as dt, email, email.header, email.policy, email.utils, html, imaplib, json, os, re, shlex, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ATT_DIR = os.path.join(ROOT, 'data', 'attachments')
+VAULT = os.path.join(ROOT, 'vault', 'mailvault')
+SPECIAL = {'sent': '\\Sent', 'drafts': '\\Drafts', 'trash': '\\Trash', 'junk': '\\Junk', 'spam': '\\Junk', 'all': '\\All'}
+
+
+# ---------- accounts (all through Mail Vault) ----------
+def load_accounts():
+    r = subprocess.run([VAULT, 'accounts', '--json'], capture_output=True, text=True)
+    try:
+        accts = json.loads(r.stdout or '[]')
+    except json.JSONDecodeError:
+        return []
+    # Two accounts of one provider (e.g. two Gmail addresses) would both be called "gmail" by the vault and
+    # their message IDs would clash: the first (by address) keeps the name, the others get "gmail-<local part>".
+    seen = set()
+    for a in accts:
+        if a['name'] in seen:
+            a['name'] = a['name'] + '-' + re.sub(r'[^a-z0-9]', '', a['email'].split('@')[0].lower())
+        seen.add(a['name'])
+    return accts
+
+
+def get_account(name):
+    accts = load_accounts()
+    for a in accts:
+        if name in (a['name'], a['email']):
+            return a
+    raise SystemExit(f"Unknown account '{name}'. Connected: " + (', '.join(a['name'] for a in accts) or 'none'))
+
+
+def pick_accounts(name):
+    accts = load_accounts()
+    if not accts:
+        raise SystemExit('No mail accounts are connected yet. The user can connect them in Admin Helper → Settings → Mail accounts.')
+    return [get_account(name)] if name and name != 'all' else accts
+
+
+def connect(a):
+    """A read-only IMAP session: Mail Vault signs in and filters every command."""
+    M = imaplib.IMAP4_stream(f"{shlex.quote(VAULT)} imap --account {shlex.quote(a['email'])}")
+    if M.state != 'AUTH':
+        raise imaplib.IMAP4.error(f"Mail Vault could not sign in to {a['email']}")
+    return M
+
+
+def b64_mod(s):
+    return base64.b64encode(s.encode('utf-16-be')).decode().rstrip('=').replace('/', ',')
+
+
+def utf7_encode(s):
+    out, buf = [], ''
+    for ch in s:
+        if 0x20 <= ord(ch) <= 0x7e:
+            if buf:
+                out.append('&' + b64_mod(buf) + '-'); buf = ''
+            out.append('&-' if ch == '&' else ch)
+        else:
+            buf += ch
+    if buf:
+        out.append('&' + b64_mod(buf) + '-')
+    return ''.join(out)
+
+
+def utf7_decode(s):
+    def dec(m):
+        t = m.group(1)
+        if not t:
+            return '&'
+        t = t.replace(',', '/')
+        return base64.b64decode(t + '=' * (-len(t) % 4)).decode('utf-16-be')
+    return re.sub(r'&([^-]*)-', dec, s)
+
+
+LIST_RE = re.compile(r'\((?P<flags>[^)]*)\) (?P<delim>"[^"]*"|NIL) (?P<name>.+)')
+
+
+def list_folders(M):
+    typ, data = M.list()
+    out = []
+    for line in data or []:
+        if isinstance(line, tuple):
+            line = line[0] + b' "' + line[1] + b'"'
+        m = LIST_RE.match(line.decode('utf-8', 'replace'))
+        if not m:
+            continue
+        name = m.group('name').strip()
+        if name.startswith('"'):
+            name = name[1:-1].replace('\\"', '"')
+        out.append((m.group('flags'), name))
+    return out
+
+
+def resolve_folder(M, folder):
+    if not folder or folder.upper() == 'INBOX':
+        return 'INBOX'
+    flag = SPECIAL.get(folder.lower())
+    folders = list_folders(M)
+    if flag:
+        for flags, name in folders:
+            if flag.lower() in flags.lower():
+                return name
+        guesses = {'\\Sent': ('sent',), '\\Drafts': ('draft',), '\\Trash': ('trash', 'deleted'),
+                   '\\Junk': ('spam', 'junk'), '\\All': ('all mail',)}[flag]
+        for flags, name in folders:
+            if any(g in utf7_decode(name).lower() for g in guesses):
+                return name
+        raise SystemExit(f"No '{folder}' folder found. Folders: " + ', '.join(utf7_decode(n) for _, n in folders))
+    for _, name in folders:
+        if utf7_decode(name).lower() == folder.lower() or name == folder:
+            return name
+    return utf7_encode(folder)
+
+
+def q(name):
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def dh(v):
+    if not v:
+        return ''
+    try:
+        return str(email.header.make_header(email.header.decode_header(v))).replace('\n', ' ').replace('\r', '')
+    except Exception:
+        return v
+
+
+def imap_date(s):
+    return dt.datetime.strptime(s, '%Y-%m-%d').strftime('%d-%b-%Y')
+
+
+def search_uids(M, a, args):
+    if args.gmail_query:
+        if 'gmail' not in a['host']:
+            raise SystemExit('--gmail-query only works on Gmail accounts')
+        crit = [('X-GM-RAW', args.gmail_query)]
+    else:
+        crit = []
+        for key, val in (('FROM', args.frm), ('TO', args.to), ('SUBJECT', args.subject), ('TEXT', args.text)):
+            if val:
+                crit.append((key, val))
+        if args.since:
+            crit.append(('SINCE', imap_date(args.since)))
+        if args.before:
+            crit.append(('BEFORE', imap_date(args.before)))
+        if args.unseen:
+            crit.append(('UNSEEN', None))
+    if not crit:
+        crit = [('ALL', None)]
+    parts, lits = [], []
+    for k, v in crit:
+        if v is None:
+            parts.append(k)
+        elif k in ('SINCE', 'BEFORE'):
+            parts.append(f'{k} {v}')
+        elif v.isascii() and '"' not in v:
+            parts.append(f'{k} "{v}"')
+        else:
+            lits.append((k, v))
+    if lits:  # non-ASCII: one literal per call (imaplib limitation), intersect the results
+        sets = []
+        for k, v in lits:
+            M.literal = v.encode('utf-8')
+            typ, data = M.uid('SEARCH', 'CHARSET', 'UTF-8', *(parts or ['ALL']), k)
+            sets.append(set((data[0] or b'').split()))
+        uids = set.intersection(*sets)
+    else:
+        typ, data = M.uid('SEARCH', *parts)
+        if typ != 'OK':
+            raise SystemExit(f'Search failed: {data}')
+        uids = set((data[0] or b'').split())
+    return sorted(uids, key=int)
+
+
+HDR_FIELDS = 'BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)]'
+
+
+def fetch_headers(M, uids):
+    out = []
+    for i in range(0, len(uids), 100):
+        chunk = b','.join(uids[i:i + 100]).decode()
+        typ, data = M.uid('FETCH', chunk, f'(UID FLAGS RFC822.SIZE {HDR_FIELDS})')
+        for item in data or []:
+            if not isinstance(item, tuple):
+                continue
+            meta = item[0].decode('utf-8', 'replace')
+            uid = re.search(r'UID (\d+)', meta).group(1)
+            flags = re.search(r'FLAGS \(([^)]*)\)', meta)
+            msg = email.message_from_bytes(item[1])
+            try:
+                d = email.utils.parsedate_to_datetime(msg['Date']).astimezone()
+            except Exception:
+                d = None
+            out.append(dict(uid=uid, date=d, frm=dh(msg['From']), to=dh(msg['To']), subject=dh(msg['Subject']),
+                            seen='\\Seen' in (flags.group(1) if flags else '')))
+    return out
+
+
+def run_search(args):
+    results = []
+    for a in pick_accounts(args.account):
+        try:
+            M = connect(a)
+        except Exception as e:
+            print(f"[{a['name']}] login failed: {e}")
+            continue
+        try:
+            folder = resolve_folder(M, args.folder)
+            typ, _ = M.select(q(folder), readonly=True)
+            if typ != 'OK':
+                print(f"[{a['name']}] cannot open folder {utf7_decode(folder)}")
+                continue
+            uids = search_uids(M, a, args)
+            total = len(uids)
+            uids = uids[-args.limit:]
+            for h in fetch_headers(M, uids):
+                h['id'] = f"{a['name']}:{utf7_decode(folder)}:{h['uid']}"
+                results.append(h)
+            if total > len(uids):
+                print(f"[{a['name']}] {total} matches in {utf7_decode(folder)}, showing newest {len(uids)}")
+        finally:
+            try:
+                M.logout()
+            except Exception:
+                pass
+    results.sort(key=lambda h: h['date'] or dt.datetime.min.replace(tzinfo=dt.timezone.utc), reverse=True)
+    if not results:
+        print('No messages found.')
+    for h in results[:args.limit * 2]:
+        d = h['date'].strftime('%a %Y-%m-%d %H:%M') if h['date'] else '?'
+        print(f"{h['id']}  {d}  {'' if h['seen'] else '[unread] '}From: {h['frm']}  |  {h['subject']}")
+
+
+def parse_id(mid):
+    try:
+        name, rest = mid.split(':', 1)
+        folder, uid = rest.rsplit(':', 1)
+        int(uid)
+    except ValueError:
+        raise SystemExit(f'Bad message id {mid!r}; expected account:folder:uid')
+    return get_account(name), folder, uid
+
+
+def fetch_message(mid):
+    a, folder, uid = parse_id(mid)
+    M = connect(a)
+    try:
+        typ, _ = M.select(q(resolve_folder(M, folder)), readonly=True)
+        typ, data = M.uid('FETCH', uid, '(BODY.PEEK[])')
+        raw = next((x[1] for x in data or [] if isinstance(x, tuple)), None)
+        if not raw:
+            raise SystemExit(f'Message {mid} not found (it may have been moved or deleted).')
+        return a, email.message_from_bytes(raw, policy=email.policy.default)
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def html_to_text(h):
+    h = re.sub(r'(?is)<(script|style|head)[^>]*>.*?</\1>', ' ', h)
+    h = re.sub(r'(?i)<br\s*/?>|</(p|div|tr|li|h\d|table)>', '\n', h)
+    h = re.sub(r'(?i)<li[^>]*>', '\n• ', h)
+    h = re.sub(r'(?is)<a [^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>', lambda m: f"{m.group(2)} [{m.group(1)}]" if len(m.group(1)) < 160 else m.group(2), h)
+    h = re.sub(r'<[^>]+>', ' ', h)
+    h = html.unescape(h)
+    h = re.sub(r'[ \t\xa0]+', ' ', h)
+    h = re.sub(r'\n\s*\n\s*', '\n\n', h)
+    return h.strip()
+
+
+def body_text(msg, want_html=False):
+    plain = msg.get_body(preferencelist=('plain',))
+    rich = msg.get_body(preferencelist=('html',))
+    if want_html and rich:
+        return rich.get_content()
+    if plain:
+        t = plain.get_content()
+        if len(t.strip()) > 20 or not rich:
+            return t.strip()
+    if rich:
+        return html_to_text(rich.get_content())
+    return ''
+
+
+def attachments(msg):
+    return [p for p in msg.iter_attachments() if p.get_filename() or p.get_content_type() not in ('text/plain', 'text/html')]
+
+
+def cmd_read(args):
+    a, msg = fetch_message(args.id)
+    for h in ('From', 'To', 'Cc', 'Date', 'Subject', 'Message-ID'):
+        if msg[h]:
+            print(f'{h}: {dh(str(msg[h]))}')
+    att = attachments(msg)
+    if att:
+        print('Attachments: ' + ', '.join(f"{p.get_filename() or 'unnamed'} ({p.get_content_type()}, {len(p.get_payload(decode=True) or b'') // 1024} KB)" for p in att))
+        print(f'  (save them with: mail attachments {args.id})')
+    print()
+    t = body_text(msg, args.html)
+    print(t[:60000] + ('\n[…truncated]' if len(t) > 60000 else ''))
+
+
+def cmd_attachments(args):
+    a, msg = fetch_message(args.id)
+    out = args.out or os.path.join(ATT_DIR, re.sub(r'[^\w.-]', '_', args.id))
+    os.makedirs(out, exist_ok=True)
+    n = 0
+    for i, p in enumerate(attachments(msg)):
+        name = re.sub(r'[/\\:]', '_', p.get_filename() or f'attachment-{i}')
+        path = os.path.join(out, name)
+        with open(path, 'wb') as f:
+            f.write(p.get_payload(decode=True) or b'')
+        print(path)
+        n += 1
+    if not n:
+        print('This message has no attachments.')
+
+
+AUTO_SENDER = re.compile(r'no-?reply|do-?not-?reply|noreply|notification|notify|newsletter|mailer-daemon|postmaster|'
+                         r'bounce|digest|alerts?@|news@|info@|marketing|updates?@|hello@|team@|support@|jobs?@|careers@|'
+                         r'facebookmail|accounts\.google|calendar-notification|'
+                         r'noreply-', re.I)
+def self_addr():
+    """The user's own addresses: the connected accounts plus `self_addresses` in data/settings.json (e.g. a forwarded account)."""
+    emails = [a['email'] for a in load_accounts()]
+    try:
+        emails += json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('self_addresses', [])
+    except Exception:
+        pass
+    return re.compile('|'.join(re.escape(e) for e in emails) if emails else r'(?!x)x', re.I)
+
+
+TODO_HDRS = 'BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)]'
+
+
+def fetch_full_headers(M, uids):
+    out = []
+    for i in range(0, len(uids), 100):
+        chunk = b','.join(uids[i:i + 100]).decode()
+        typ, data = M.uid('FETCH', chunk, f'(UID FLAGS {TODO_HDRS})')
+        for item in data or []:
+            if not isinstance(item, tuple):
+                continue
+            meta = item[0].decode('utf-8', 'replace')
+            uid = re.search(r'UID (\d+)', meta).group(1)
+            fl = re.search(r'FLAGS \(([^)]*)\)', meta)
+            msg = email.message_from_bytes(item[1])
+            try:
+                d = email.utils.parsedate_to_datetime(msg['Date']).astimezone()
+            except Exception:
+                d = None
+            out.append(dict(uid=uid, date=d, msg=msg, flags=(fl.group(1) if fl else ''),
+                            frm=dh(msg['From']), subject=dh(msg['Subject']),
+                            addr=(email.utils.parseaddr(dh(msg['From']))[1] or '').lower()))
+    return out
+
+
+def is_automated(h):
+    m = h['msg']
+    if m['List-Unsubscribe'] or m['List-Id']:
+        return True
+    if (m['Precedence'] or '').lower() in ('bulk', 'list', 'junk'):
+        return True
+    if (m['Auto-Submitted'] or 'no').lower() != 'no':
+        return True
+    return bool(AUTO_SENDER.search(h['addr']))
+
+
+def norm_subj(s):
+    s = (s or '').strip()
+    while True:
+        t = re.sub(r'^(re|aw|antw|fwd?|wg|sv)\s*(\[\d+\])?\s*:\s*', '', s, flags=re.I)
+        if t == s:
+            return s.lower()
+        s = t
+
+
+def line(a, folder, h):
+    d = h['date'].strftime('%a %Y-%m-%d') if h['date'] else '?'
+    age = f"{(dt.datetime.now().astimezone() - h['date']).days}d ago" if h['date'] else ''
+    return f"{a['name']}:{utf7_decode(folder)}:{h['uid']}  {d} ({age})  From: {h['frm']}  |  {h['subject']}"
+
+
+def skip_folder(flags, name):
+    n = utf7_decode(name).lower()
+    return ('\\noselect' in flags.lower() or any(f.lower() in flags.lower() for f in ('\\Trash', '\\Junk', '\\Drafts', '\\All'))
+            or any(k in n for k in ('trash', 'papierkorb', 'spam', 'junk', 'entw', 'draft', 'deleted', 'gelöscht')))
+
+
+def flagged_in(M, a, inbox_only=False):
+    folders = [('', 'INBOX')] if inbox_only else [(f, n) for f, n in list_folders(M) if not skip_folder(f, n)]
+    out = []
+    for flags, name in folders:
+        typ, _ = M.select(q(name), readonly=True)
+        if typ != 'OK':
+            continue
+        typ, data = M.uid('SEARCH', 'FLAGGED')
+        uids = (data[0] or b'').split() if typ == 'OK' else []
+        for h in fetch_full_headers(M, uids[-200:]):
+            out.append((name, h))
+    return out
+
+
+def cmd_flagged(args):
+    total = 0
+    for a in pick_accounts(args.account):
+        try:
+            M = connect(a)
+        except Exception as e:
+            print(f"[{a['name']}] login failed: {e}")
+            continue
+        try:
+            items = flagged_in(M, a, args.inbox_only)
+            print(f"[{a['name']}] {a['email']}: {len(items)} flagged")
+            for name, h in sorted(items, key=lambda x: x[1]['date'] or dt.datetime.min.replace(tzinfo=dt.timezone.utc), reverse=True):
+                print('  ' + line(a, name, h))
+            total += len(items)
+        finally:
+            M.logout()
+    if not total:
+        print('Nothing flagged.')
+
+
+def cmd_todo(args):
+    since = (dt.date.today() - dt.timedelta(days=args.days)).strftime('%d-%b-%Y')
+    print(f'Mail from the last {args.days} days that may need action (newest first).')
+    for a in pick_accounts(args.account):
+        try:
+            M = connect(a)
+        except Exception as e:
+            print(f"\n[{a['name']}] login failed: {e}")
+            continue
+        try:
+            flagged = flagged_in(M, a)
+            # what the user sent: replies are matched by In-Reply-To/References, or by subject + recipient
+            replied_ids, replied_subj = set(), set()
+            try:
+                sent = resolve_folder(M, 'sent')
+                if M.select(q(sent), readonly=True)[0] == 'OK':
+                    typ, data = M.uid('SEARCH', 'SINCE', since)
+                    for h in fetch_full_headers(M, (data[0] or b'').split()[-500:]):
+                        m = h['msg']
+                        for ref in re.findall(r'<[^>]+>', (m['In-Reply-To'] or '') + ' ' + (m['References'] or '')):
+                            replied_ids.add(ref)
+                        for _, rcpt in email.utils.getaddresses([dh(m['To']), dh(m['Cc'])]):
+                            replied_subj.add((norm_subj(h['subject']), rcpt.lower()))
+            except SystemExit:
+                pass
+            M.select('INBOX', readonly=True)
+            typ, data = M.uid('SEARCH', 'SINCE', since)
+            inbox = fetch_full_headers(M, (data[0] or b'').split()[-600:])
+            people_unread, people_unanswered, auto_unread = [], [], []
+            own = self_addr()
+            for h in inbox:
+                if own.search(h['addr']):
+                    continue
+                answered = ('\\Answered' in h['flags'] or (h['msg']['Message-ID'] or '').strip() in replied_ids
+                            or (norm_subj(h['subject']), h['addr']) in replied_subj)
+                seen = '\\Seen' in h['flags']
+                if is_automated(h):
+                    if not seen:
+                        auto_unread.append(h)
+                elif not seen:
+                    people_unread.append(h)
+                elif not answered:
+                    people_unanswered.append(h)
+            key = lambda h: h['date'] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+            print(f"\n[{a['name']}] {a['email']}")
+            print(f'  Flagged ({len(flagged)}):')
+            for name, h in sorted(flagged, key=lambda x: key(x[1]), reverse=True)[:40]:
+                print('    ' + line(a, name, h))
+            print(f'  Unread, from a person ({len(people_unread)}):')
+            for h in sorted(people_unread, key=key, reverse=True)[:40]:
+                print('    ' + line(a, 'INBOX', h))
+            print(f'  Read but never answered, from a person ({len(people_unanswered)}):')
+            for h in sorted(people_unanswered, key=key, reverse=True)[:40]:
+                print('    ' + line(a, 'INBOX', h))
+            print(f'  Unread automated mail / newsletters ({len(auto_unread)}), newest 15:')
+            for h in sorted(auto_unread, key=key, reverse=True)[:15]:
+                print('    ' + line(a, 'INBOX', h))
+        finally:
+            try:
+                M.logout()
+            except Exception:
+                pass
+    print('\n"From a person" is a heuristic; read the messages before concluding anything.')
+
+
+def cmd_folders(args):
+    for a in pick_accounts(args.account):
+        M = connect(a)
+        print(f"[{a['name']}] {a['email']}")
+        for flags, name in list_folders(M):
+            print(f"  {utf7_decode(name)}" + (f'   ({flags})' if '\\' in flags and any(s.lower() in flags.lower() for s in SPECIAL.values()) else ''))
+        M.logout()
+
+
+def cmd_accounts(args):
+    accts = load_accounts()
+    if not accts:
+        print('No mail accounts set up. The user can add them in Admin Helper → Settings → Mail accounts.')
+    for a in accts:
+        line = f"{a['name']}: {a['email']} ({a['host']})"
+        if args.test:
+            try:
+                connect(a).logout()
+                line += '  ✓ login ok'
+            except Exception as e:
+                line += f'  ✗ {e}'
+        print(line)
+
+
+def cmd_draft(args, send=False):
+    a = get_account(args.account)
+    body = args.body if args.body is not None else open(args.body_file).read()
+    req = {'to': args.to, 'cc': args.cc or '', 'subject': args.subject, 'body': body, 'note': args.note or ''}
+    if args.reply_to:
+        _, orig = fetch_message(args.reply_to)
+        if orig['Message-ID']:
+            req['in_reply_to'] = str(orig['Message-ID']).strip()
+            req['references'] = ((str(orig['References'] or '')) + ' ' + str(orig['Message-ID'])).strip()
+        if not req['note']:
+            req['note'] = f"Reply to \"{dh(str(orig['Subject'] or ''))}\" from {dh(str(orig['From'] or ''))}"
+    print(f"Waiting for the user to approve {'sending' if send else 'the draft'} in the Mail Vault window…", flush=True)
+    r = subprocess.run([VAULT, 'send' if send else 'draft', '--account', a['email']], input=json.dumps(req), capture_output=True, text=True)
+    try:
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        raise SystemExit('Mail Vault failed: ' + (r.stderr or r.stdout).strip()[-400:])
+    st = res.get('status')
+    if st == 'sent':
+        msg = f"the user approved. SENT from {res['account']} (To: {res['to']}{', Cc: ' + res['cc'] if res.get('cc') else ''}, Subject: {res['subject']}); {res.get('sent_copy', '')}."
+        if (res.get('edited_by_user')):
+            msg += '\nThe user edited it before sending. Final text:\n' + res.get('body', '')
+        print(msg)
+    elif st == 'denied':
+        print(res.get('message', 'Not allowed by the user\'s permission rules.') + ' Do not try another way; tell the user.')
+        sys.exit(5)
+    elif st == 'saved':
+        msg = f"the user approved. Draft saved in {res['account']} → {res['folder']} (To: {res['to']}, Subject: {res['subject']}). Nothing was sent."
+        if (res.get('edited_by_user')):
+            msg += '\nThe user edited it before saving. Final text:\n' + res.get('body', '')
+        print(msg)
+    elif st == 'declined':
+        print('the user chose not to send this email. Nothing was sent.' if send else 'the user chose not to save this draft. Nothing was saved or sent.')
+        sys.exit(3)
+    elif st == 'timeout':
+        print('No answer within 15 minutes; nothing was ' + ('sent.' if send else 'saved.'))
+        sys.exit(4)
+    else:
+        raise SystemExit(('Not sent: ' if send else 'Draft not saved: ') + res.get('message', str(res)))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest='cmd')
+    ac = sp.add_parser('accounts'); ac.add_argument('--test', action='store_true')
+    for name in ('search', 'recent'):
+        s = sp.add_parser(name)
+        s.add_argument('--account')
+        s.add_argument('--folder')
+        s.add_argument('--from', dest='frm')
+        s.add_argument('--to')
+        s.add_argument('--subject')
+        s.add_argument('--text')
+        s.add_argument('--since')
+        s.add_argument('--before')
+        s.add_argument('--unseen', action='store_true')
+        s.add_argument('--limit', type=int, default=40)
+        s.add_argument('--gmail-query')
+        if name == 'recent':
+            s.add_argument('--days', type=int, default=7)
+    r = sp.add_parser('read'); r.add_argument('id'); r.add_argument('--html', action='store_true')
+    at = sp.add_parser('attachments'); at.add_argument('id'); at.add_argument('--out')
+    f = sp.add_parser('folders'); f.add_argument('--account')
+    fl = sp.add_parser('flagged'); fl.add_argument('--account'); fl.add_argument('--inbox-only', action='store_true')
+    td = sp.add_parser('todo'); td.add_argument('--account'); td.add_argument('--days', type=int, default=30)
+    for name in ('draft', 'send'):
+        d = sp.add_parser(name)
+        d.add_argument('--account', required=True); d.add_argument('--to', required=True); d.add_argument('--cc')
+        d.add_argument('--subject', required=True); d.add_argument('--body'); d.add_argument('--body-file'); d.add_argument('--reply-to')
+        d.add_argument('--note', help='short context shown to the user in the approval window')
+    a = p.parse_args()
+    if a.cmd == 'recent':
+        a.since = a.since or (dt.date.today() - dt.timedelta(days=a.days)).isoformat()
+        a.cmd = 'search'
+    if a.cmd in ('draft', 'send') and a.body is None and not a.body_file:
+        p.error(a.cmd + ' needs --body or --body-file')
+    fn = {'accounts': cmd_accounts, 'search': run_search, 'read': cmd_read, 'attachments': cmd_attachments,
+          'folders': cmd_folders, 'flagged': cmd_flagged, 'todo': cmd_todo, 'draft': cmd_draft,
+          'send': lambda x: cmd_draft(x, send=True)}.get(a.cmd)
+    if not fn:
+        p.print_help()
+        return
+    fn(a)
+
+
+if __name__ == '__main__':
+    main()

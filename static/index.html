@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>Admin Helper</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/todo.css">
+<link rel="stylesheet" href="/static/xterm/xterm.css">
+<link rel="stylesheet" href="/static/dock.css">
+<link rel="stylesheet" href="/static/browser.css">
+<link rel="stylesheet" href="/static/notes.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar" aria-label="Chats">
+    <div class="side-head">
+      <button id="hide-side" class="icon-btn" title="Hide sidebar (⌘B)" aria-label="Hide sidebar">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+      <span class="brand">Admin Helper</span>
+    </div>
+    <button id="new-chat" class="new-chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      New chat
+      <kbd>⌘⇧O</kbd>
+    </button>
+    <button id="catchup" class="side-link" title="Your Catch-up chat: finds new and forgotten mail, WhatsApp and deadlines">
+      <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg>
+      <span class="t">Catch-up</span>
+      <span class="dot" hidden></span>
+    </button>
+    <div class="filter-wrap">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+      <input id="chat-filter" type="search" placeholder="Search chats" autocomplete="off">
+    </div>
+    <nav id="chat-list"></nav>
+    <button id="open-settings" class="side-foot">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      Settings &amp; accounts
+    </button>
+    <button id="usage" class="usage" hidden></button>
+  </aside>
+  <div id="scrim"></div>
+
+  <main id="main">
+    <header id="topbar">
+      <button id="show-side" class="icon-btn" title="Show sidebar (⌘B)" aria-label="Show sidebar">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+      <button id="top-new" class="icon-btn" title="New chat (⌘⇧O)" aria-label="New chat">
+        <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+      <div id="chat-title"></div>
+      <div class="top-right">
+        <button id="catchup-now" class="top-btn" data-label="Check now" title="Look for anything new in mail, WhatsApp and calendar" hidden>
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/></svg>
+          <span class="lbl">Check now</span>
+        </button>
+        <button id="todo-btn" class="top-btn" title="To-do list (⌘J)">
+          <svg viewBox="0 0 24 24"><path d="M4 6.5l1.8 1.8L9 5M4 12.5l1.8 1.8L9 11M4 18.5l1.8 1.8L9 17M12 7h8M12 13h8M12 19h8"/></svg>
+          <span>To do</span>
+          <span id="todo-count" hidden></span>
+        </button>
+        <button id="notes-btn" class="top-btn" title="Notes">
+          <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg>
+          <span>Notes</span>
+        </button>
+        <button id="browser-btn" class="top-btn" title="Browser (⌘B)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.4 5.7 12 3z"/></svg>
+          <span>Browser</span>
+        </button>
+        <button id="term-btn" class="top-btn" title="Terminal (⌘T)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H16"/></svg>
+          <span>Terminal</span>
+          <span id="term-dot" hidden></span>
+        </button>
+      </div>
+    </header>
+
+    <section id="scroller">
+      <div id="messages"></div>
+      <div id="scheduled"></div>
+      <div id="empty" hidden>
+        <div class="hello">
+          <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 7h16v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M4 12h16"/></svg></div>
+          <h1>What can I take off your plate?</h1>
+          <p>I can read your mail, calendar, WhatsApp and files, research on the web, and draft whatever you need.</p>
+        </div>
+        <div class="suggestions">
+          <button class="sugg">What did I forget? Check my mail and WhatsApp for anything I still need to answer or do.</button>
+          <button class="sugg">What's on my calendar for the next two weeks, and is anything clashing?</button>
+          <button class="sugg">Find all deadlines in my recent emails and list them by date.</button>
+          <button class="sugg">Help me write an email to </button>
+        </div>
+        <div class="catchup-hello">
+          <div class="mark"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg></div>
+          <h1>Catch-up</h1>
+          <p>Your one chat for "what's new and what did I forget?". Each check goes through your mail, WhatsApp and calendar, puts everything that needs you on the to-do list, and ticks off what you already handled. Come back here any time and press <b>Check now</b>, or ask follow-ups like "draft the reply to Lea".</p>
+          <button class="tp-check-btn" id="catchup-first" data-label="Run the first check"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/></svg><span class="lbl">Run the first check</span></button>
+        </div>
+      </div>
+    </section>
+
+    <footer id="composer">
+      <div class="compose-box" id="drop">
+        <div id="attachments"></div>
+        <textarea id="input" rows="1" placeholder="Describe your admin task…" autocomplete="off"></textarea>
+        <div class="compose-row">
+          <button id="attach" class="icon-btn" title="Attach files (or drop them here)" aria-label="Attach files">
+            <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2L9.8 17.5a1.8 1.8 0 0 1-2.6-2.6l8-8"/></svg>
+          </button>
+          <span class="hint">Enter to send · Shift+Enter for a new line</span>
+          <button id="model-btn" class="model-chip" title="Model and effort for this chat"></button>
+          <button id="sched-btn" class="icon-btn" title="Schedule: send when the limit resets, or at a time" aria-label="Schedule">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>
+          </button>
+          <button id="send" class="send-btn" title="Send" aria-label="Send">
+            <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            <svg class="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.6"/></svg>
+          </button>
+        </div>
+        <div id="model-menu" class="sched-menu model-menu" hidden>
+          <p class="mm-title">This chat</p>
+          <div class="row">
+            <label>Model
+              <select id="chat-model">
+                <option value="">Default</option>
+                <option value="sonnet">Sonnet</option>
+                <option value="opus">Opus (about 2× the usage)</option>
+                <option value="haiku">Haiku (cheapest, simple lookups)</option>
+              </select>
+            </label>
+            <label>Effort
+              <select id="chat-effort">
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra high</option>
+              </select>
+            </label>
+          </div>
+          <p class="mm-note">Applies from the next message. Switching model in a long chat re-reads it once at full price. Defaults are in Settings.</p>
+        </div>
+        <div id="sched-menu" class="sched-menu" hidden>
+          <button id="sched-reset" class="sched-opt">
+            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/></svg>
+            <span><b>When the limit resets</b><small id="sched-reset-sub"></small></span>
+          </button>
+          <div class="sched-opt sched-time">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            <span><b>At a time</b><span class="sched-time-row"><input type="datetime-local" id="sched-at"><button id="sched-at-go" class="sched-go">Schedule</button></span></span>
+          </div>
+          <button id="sched-now" class="sched-opt" hidden>
+            <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            <span><b>Send now anyway</b><small>Fails while the limit is reached</small></span>
+          </button>
+        </div>
+      </div>
+      <input type="file" id="file-input" multiple hidden>
+    </footer>
+  </main>
+
+  <aside id="dock" aria-label="Windows" inert>
+    <div id="dock-grip" role="separator" aria-orientation="vertical" aria-label="Width" tabindex="0" title="Drag to resize · double-click: default width"></div>
+    <div id="dock-panes"></div>
+  </aside>
+</div>
+
+<div id="dock-park" hidden>
+  <div id="todo-panel">
+    <span id="tp-sub" hidden></span>
+    <div class="tp-check">
+      <button id="tp-check" class="tp-check-btn" data-label="Check for new stuff">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5"/></svg>
+        <span class="lbl">Check for new stuff</span>
+      </button>
+      <div class="tp-check-sub"><span id="tp-last"></span> · <button id="tp-open-catchup" class="td-link">Open Catch-up</button></div>
+    </div>
+    <form id="tp-add" autocomplete="off">
+      <input id="tp-new" placeholder="Add a to-do…" maxlength="500">
+      <input id="tp-new-due" type="date" title="Due date (optional)">
+    </form>
+    <div id="tp-list"></div>
+  </div>
+</div>
+
+<dialog id="settings">
+  <form method="dialog" class="dlg-head">
+    <h2>Settings</h2>
+    <button class="icon-btn" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+  <section>
+    <h3>Mail accounts</h3>
+    <p class="muted">The helper reads mail through <strong>Mail Vault</strong>, a small locked program that holds your passwords in the Keychain; nothing else in the app ever sees them. What it may do with your mail is set under <em>Permissions</em> below: drafts and sending are either off or need your OK for each mail, in a Mail Vault window plus Touch ID.</p>
+    <div id="acct-list"></div>
+    <div id="acct-connect" class="connect-row">
+      <span>Connect</span>
+      <button type="button" data-provider="gmail">Gmail</button>
+      <button type="button" data-provider="other">Other IMAP…</button>
+    </div>
+    <p class="help">You type the password in Mail Vault's own window, so it never passes through this app or the AI. Gmail needs an app password from <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>. Create it while signed in to that Gmail address, not another Google account.</p>
+    <p id="acct-msg" hidden></p>
+  </section>
+  <section id="wa-section">
+    <h3>WhatsApp</h3>
+    <p class="muted">Claude only sees the chats you tick here. A separate small app (<strong>WhatsApp Sync</strong>) is the only thing that reads WhatsApp's data: it copies just the ticked chats, with their media, into a folder Claude can read, and nothing else. The list is kept in a file only an administrator can change, so saving asks for your Mac password.</p>
+    <div id="wa-status"></div>
+    <div class="connect-row"><button type="button" id="wa-pick" class="primary">Choose chats…</button></div>
+    <p id="wa-msg" hidden></p>
+  </section>
+  <section id="phone-section">
+    <h3>Phone</h3>
+    <p class="muted">Write to the helper from the Admin Helper app on your Android phone. What you write while this Mac is off stays on the phone and runs here as soon as the Mac is awake and you have credits. Phone and Mac connect directly when both are on the same Wi-Fi, encrypted and without any service in between.</p>
+    <div id="phone-status"></div>
+    <div class="connect-row"><button type="button" id="phone-pair" class="primary">Connect a phone…</button></div>
+    <div id="phone-code" hidden>
+      <div id="phone-qr"></div>
+      <p class="help">Open Admin Helper on the phone and scan this. It works once, for 5 minutes. <button type="button" id="phone-copy">Copy the code instead</button></p>
+    </div>
+  </section>
+  <section id="perm-section">
+    <h3>Permissions</h3>
+    <p class="muted">Like in the Claude app: reading is <strong>Allow</strong> or <strong>Deny</strong>; anything that sends or changes something is <strong>Ask</strong> or <strong>Deny</strong>, never Allow. The rules are kept in a file only an administrator can change: Claude can't change them, and saving asks for your Mac password.</p>
+    <div id="perm-status"></div>
+    <div id="perm-list"></div>
+    <div id="perm-bar" hidden>
+      <span id="perm-count"></span>
+      <button type="button" id="perm-discard">Discard</button>
+      <button type="button" id="perm-save" class="primary">Save…</button>
+    </div>
+    <p id="perm-msg" hidden></p>
+  </section>
+  <section>
+    <h3>Model and usage</h3>
+    <p class="set-note">Each step of a reply re-sends the whole chat, so model, effort and chat length decide how fast the plan limit goes.
+      Opus uses about twice as much as Sonnet; higher effort means more thinking and more steps. One chat can be switched with the chip under the input.</p>
+    <div class="row">
+      <label>Chats: model
+        <select id="set-model">
+          <option value="sonnet">Sonnet (recommended)</option>
+          <option value="opus">Opus</option>
+          <option value="haiku">Haiku</option>
+          <option value="">Claude Code setting (now Opus)</option>
+        </select>
+      </label>
+      <label>Effort
+        <select id="set-effort">
+          <option value="low">Low</option>
+          <option value="medium">Medium (recommended)</option>
+          <option value="high">High</option>
+          <option value="xhigh">Extra high</option>
+          <option value="">Claude Code setting (now Extra high)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label>Catch-up: model
+        <select id="set-tracker_model">
+          <option value="sonnet">Sonnet (recommended)</option>
+          <option value="haiku">Haiku</option>
+          <option value="opus">Opus</option>
+          <option value="">Claude Code setting (now Opus)</option>
+        </select>
+      </label>
+      <label>Effort
+        <select id="set-tracker_effort">
+          <option value="low">Low (recommended)</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="">Claude Code setting (now Extra high)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label>Compact long chats at
+        <select id="set-compact_window">
+          <option value="100000">about 100k tokens</option>
+          <option value="150000">about 150k tokens (recommended)</option>
+          <option value="200000">about 200k tokens</option>
+          <option value="300000">about 300k tokens</option>
+          <option value="">Claude Code default (about 370k)</option>
+        </select>
+      </label>
+      <label>Skills
+        <select id="set-skills">
+          <option value="false">Off (saves ~7k tokens per step)</option>
+          <option value="true">On (Word/PDF/Excel helpers, code review…)</option>
+        </select>
+      </label>
+      <label>Show hidden
+        <select id="set-show_hidden">
+          <option value="true">On</option>
+          <option value="false">Off</option>
+        </select>
+      </label>
+    </div>
+  </section>
+  <section>
+    <h3>Also connected</h3>
+    <p class="muted">Files in Documents, Downloads and Desktop (read). Browser control and computer use are always off: they could act in your logged-in webmail and get around every rule above.</p>
+  </section>
+</dialog>
+
+<div id="toast" hidden></div>
+<script src="/static/md.js"></script>
+<script src="/static/qrcode.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/dock.js"></script>
+<script src="/static/todo.js"></script>
+<script src="/static/browser.js"></script>
+<script src="/static/notes.js"></script>
+<script src="/static/xterm/xterm.js"></script>
+<script src="/static/xterm/addon-fit.js"></script>
+<script src="/static/xterm/addon-web-links.js"></script>
+<script src="/static/xterm/addon-unicode11.js"></script>
+<script src="/static/term.js"></script>
+</body>
+</html>

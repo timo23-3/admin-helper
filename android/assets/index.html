@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Helper</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="pair" class="view" hidden>
+  <div class="center">
+    <h1>Connect to your Mac</h1>
+    <ol>
+      <li>Connect this phone and the Mac to the same Wi-Fi.</li>
+      <li>On the Mac, open Admin Helper → Settings → Phone → <b>Connect a phone</b>.</li>
+      <li>Scan the code it shows.</li>
+    </ol>
+    <button id="scan" class="primary">Scan the code</button>
+    <details><summary>Paste the code instead</summary>
+      <textarea id="code" rows="3" placeholder="adminhelper://pair?…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+      <button id="paste-go">Connect</button>
+    </details>
+    <p id="pair-msg" class="msg" role="status"></p>
+  </div>
+</section>
+
+<section id="list" class="view" hidden>
+  <header><h1>Admin Helper</h1><button id="menu" class="icon" aria-label="Menu">⋮</button></header>
+  <div id="menu-box" hidden><button id="unpair">Disconnect this phone</button></div>
+  <p id="net" role="status"></p>
+  <div id="usage"></div>
+  <main id="chats"></main>
+  <button id="new" class="fab">+ New chat</button>
+</section>
+
+<section id="chat" class="view" hidden>
+  <header><button id="back" class="icon" aria-label="Back">←</button><h2 id="title"></h2><button id="stop" hidden>Stop</button></header>
+  <p id="chat-net" role="status"></p>
+  <main id="msgs"></main>
+  <form id="composer"><textarea id="input" rows="1" placeholder="Message" aria-label="Message"></textarea><button id="send" class="primary" aria-label="Send">↑</button></form>
+</section>
+<section id="todos" class="view" hidden>
+  <header><h1>To do</h1><span id="todo-sub" class="sub"></span></header>
+  <p id="todo-net" class="netline" role="status"></p>
+  <main id="todo-main"></main>
+  <button id="todo-new" class="fab" aria-label="Add a to-do">+ To-do</button>
+</section>
+
+<section id="notes" class="view" hidden>
+  <header id="note-head">
+    <button id="note-back" class="icon" aria-label="Back to all notes" hidden>←</button>
+    <h1 id="note-title">Notes</h1>
+    <button id="note-del" class="danger-text" hidden>Delete</button>
+  </header>
+  <div id="note-seg" class="seg"><button data-n="scratch">Scratch pad</button><button data-n="archive">Archive</button></div>
+  <p id="note-net" class="netline" role="status"></p>
+  <div id="note-body"></div>
+</section>
+
+<nav id="tabs" hidden aria-label="Sections">
+  <button data-tab="list">Chats</button>
+  <button data-tab="todos">To do</button>
+  <button data-tab="notes">Notes</button>
+</nav>
+<div id="toast" role="status" hidden></div>
+<script src="md.js"></script>
+<script src="app.js"></script>
+<script src="todos.js"></script>
+<script src="notes.js"></script>
+</body>
+</html>

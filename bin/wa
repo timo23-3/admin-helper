@@ -1,0 +1,379 @@
+#!/opt/homebrew/bin/python3 -I
+"""Read the WhatsApp chats the user has allowed (read-only; it cannot send).
+
+Claude never touches WhatsApp's own data. The separate "WhatsApp Sync" app (wasync/, installed root-owned) copies
+only the chats the user ticked (Settings → WhatsApp) into a private view folder, and this tool reads only that view.
+Chats that are not ticked do not exist here: they are not listed, searched or counted.
+
+  wa chats [--limit 40] [--unread] [--groups|--people]   recent chats, unread counts
+  wa read CHAT [--limit 60] [--since YYYY-MM-DD] [--before YYYY-MM-DD]
+                                                 messages of one chat (CHAT = part of the name, or a number)
+  wa search TEXT [--chat CHAT] [--since YYYY-MM-DD] [--limit 60]   search message text
+  wa waiting [--days 21]                         chats where someone wrote last and the user hasn't replied,
+                                                 plus unread chats (what might be forgotten)
+  wa new [--since "YYYY-MM-DD HH:MM"] [--limit 40]
+                                                 every message since the last catch-up check (or --since),
+                                                 chat by chat, the user's self-chat (notes to themselves) first
+  wa starred [--limit 60]                        starred messages
+  wa file "Media/…"                              print the path of a photo/voice message/document from a message
+                                                 (then read that file)
+  wa refresh                                     update the view now (other commands do this by themselves when
+                                                 it is older than 5 minutes); --no-refresh skips it
+
+The data is only as fresh as WhatsApp's last sync on this Mac; `wa chats` prints when that was.
+Times are in the local timezone (setting "timezone" in data/settings.json, default: the Mac's).
+"""
+import argparse, datetime as dt, json, os, sqlite3, subprocess, sys, time
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BASE = os.path.expanduser('~/Library/Application Support/AdminHelper/whatsapp-view')   # written by WhatsApp Sync only
+SRC = os.path.join(BASE, 'ChatStorage.sqlite')
+STATUS = os.path.join(BASE, 'status.json')
+SYNC_APP = '/Library/Application Support/AdminHelper/WhatsApp Sync.app'
+STALE = 300
+EPOCH = 978307200
+def _local_tz():
+    """Timezone from "timezone" in data/settings.json, else the Mac's own."""
+    import json as _j
+    try:
+        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('timezone')
+        if name:
+            return ZoneInfo(name)
+    except Exception:
+        pass
+    try:
+        return ZoneInfo(os.path.realpath('/etc/localtime').split('zoneinfo/')[-1])
+    except Exception:
+        return dt.datetime.now().astimezone().tzinfo
+
+
+LOCAL = _local_tz()
+TYPES = {1: 'image', 2: 'video', 3: 'voice message', 4: 'contact', 5: 'location', 7: 'link', 8: 'document',
+         10: 'call', 11: 'GIF', 14: 'deleted message', 15: 'sticker', 46: 'poll', 59: 'reaction/event', 66: 'poll'}
+SKIP_TYPES = (6, 59, 10)  # group system events, reactions, calls
+
+
+def status():
+    try:
+        with open(STATUS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def refresh(force=False):
+    """Asks the WhatsApp Sync app (its own process, its own macOS permission) to update the view; waits for it."""
+    st = status()
+    if not force and st.get('ok') and time.time() - st.get('finished', 0) < STALE:
+        return
+    if not os.path.isdir(SYNC_APP):
+        if not os.path.exists(SRC):
+            sys.exit('WhatsApp Sync is not installed. The user: run wasync/build.sh, then tick chats in Settings → WhatsApp.')
+        return
+    t0 = time.time()
+    subprocess.run(['/usr/bin/open', '-n', '-g', '-a', SYNC_APP, '--args', 'export'], check=False)
+    while time.time() < t0 + 330:   # the first run waits for the user to answer macOS's permission prompt
+        s = status()
+        if s.get('started', 0) >= t0 - 2 and s.get('finished', 0) >= s.get('started', 0):
+            if not s.get('ok'):
+                print(f"(WhatsApp sync failed: {s.get('error')}; showing the previous copy.)", file=sys.stderr)
+            return
+        time.sleep(0.4)
+    print('(WhatsApp sync did not finish in time; showing the previous copy.)', file=sys.stderr)
+
+
+def open_db():
+    if not os.path.exists(SRC):
+        sys.exit('No WhatsApp data yet. The user has to tick the chats Claude may read (Admin Helper → Settings → WhatsApp).')
+    con = sqlite3.connect(f'file:{SRC}?mode=ro', uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def ts(x):
+    return dt.datetime.fromtimestamp((x or 0) + EPOCH, LOCAL)
+
+
+def day(s):
+    return dt.datetime.strptime(s, '%Y-%m-%d').replace(tzinfo=LOCAL).timestamp() - EPOCH
+
+
+def chat_name(r):
+    return r['ZPARTNERNAME'] or (r['ZCONTACTJID'] or '').split('@')[0]
+
+
+def last_msg(con, c):
+    return con.execute(MSG_SQL + f' where m.ZCHATSESSION=? and m.ZMESSAGETYPE not in {SKIP_TYPES} order by m.ZMESSAGEDATE desc limit 1',
+                       (c['Z_PK'],)).fetchone()
+
+
+def last_info(con, c):
+    """(datetime of the newest real message, preview text, pinned?) -- ZLASTMESSAGEDATE is far-future for pinned chats."""
+    m = last_msg(con, c)
+    pinned = (c['ZLASTMESSAGEDATE'] or 0) > dt.datetime.now().timestamp() - EPOCH + 86400 * 365
+    if not m:
+        return ts(c['ZLASTMESSAGEDATE'] if not pinned else 0), '', pinned
+    who = 'Me: ' if m['ZISFROMME'] else ''
+    return ts(m['ZMESSAGEDATE']), who + ' '.join(body(con, m).split())[:100], pinned
+
+
+def kind(r):
+    return {0: 'person', 1: 'group'}.get(r['ZSESSIONTYPE'], 'other')
+
+
+def sender(con, m, cache={}):
+    if m['ZISFROMME']:
+        return 'Me'
+    if m['ZGROUPMEMBER']:
+        k = ('g', m['ZGROUPMEMBER'])
+        if k not in cache:
+            g = con.execute('select ZCONTACTNAME, ZFIRSTNAME, ZMEMBERJID from ZWAGROUPMEMBER where Z_PK=?', (m['ZGROUPMEMBER'],)).fetchone()
+            name = g and (g['ZCONTACTNAME'] or g['ZFIRSTNAME'])
+            if not name and g and g['ZMEMBERJID']:
+                p = con.execute('select ZPUSHNAME from ZWAPROFILEPUSHNAME where ZJID=?', (g['ZMEMBERJID'],)).fetchone()
+                name = (p and p['ZPUSHNAME'] and '~' + p['ZPUSHNAME']) or 'unknown member'
+            cache[k] = name or '?'
+        return cache[k]
+    return m['partner'] or (m['ZFROMJID'] or '?').split('@')[0]
+
+
+def body(con, m):
+    t = (m['ZTEXT'] or '').strip()
+    typ = m['ZMESSAGETYPE']
+    if typ in TYPES and typ not in (7,):
+        extra = ''
+        if m['ZMEDIAITEM']:
+            mi = con.execute('select ZTITLE, ZMEDIALOCALPATH from ZWAMEDIAITEM where Z_PK=?', (m['ZMEDIAITEM'],)).fetchone()
+            if mi:
+                if mi['ZTITLE'] and mi['ZTITLE'] != t:
+                    extra += ' ' + mi['ZTITLE'].strip()[:300]
+                if mi['ZMEDIALOCALPATH'] and typ in (1, 2, 3, 8):
+                    p = os.path.join(BASE, 'Message', mi['ZMEDIALOCALPATH'])
+                    if os.path.exists(p):
+                        extra += f'  (open with: wa file "{mi["ZMEDIALOCALPATH"]}")'
+        return f'[{TYPES[typ]}]' + extra + (' ' + t if t else '')
+    return t
+
+
+def fmt(con, m, show_chat=False):
+    when = ts(m['ZMESSAGEDATE']).strftime('%a %Y-%m-%d %H:%M')
+    b = body(con, m).replace('\n', '\n      ')
+    star = ' ★' if m['ZSTARRED'] else ''
+    where = f"[{m['partner']}] " if show_chat else ''
+    return f'{when}  {where}{sender(con, m)}{star}: {b}'
+
+
+MSG_SQL = '''select m.*, s.ZPARTNERNAME partner from ZWAMESSAGE m join ZWACHATSESSION s on s.Z_PK=m.ZCHATSESSION'''
+
+
+def find_chat(con, q):
+    rows = con.execute('select * from ZWACHATSESSION where coalesce(ZREMOVED,0)=0 order by ZLASTMESSAGEDATE desc').fetchall()
+    ql = q.lower()
+    exact = [r for r in rows if (chat_name(r) or '').lower() == ql]
+    hits = exact or [r for r in rows if ql in (chat_name(r) or '').lower() or ql in (r['ZCONTACTJID'] or '')]
+    if not hits:
+        sys.exit(f"No chat matching '{q}'. Try `wa chats` to see names.")
+    if len(hits) > 1 and not exact:
+        print(f"{len(hits)} chats match '{q}', showing the most recent one. Others: " +
+              ', '.join(chat_name(r) for r in hits[1:8]))
+    return hits[0]
+
+
+def cmd_chats(a, con):
+    last = con.execute('select max(ZMESSAGEDATE) from ZWAMESSAGE').fetchone()[0]
+    print(f'WhatsApp data last synced: newest message {ts(last):%a %Y-%m-%d %H:%M}')
+    q = 'select * from ZWACHATSESSION where coalesce(ZREMOVED,0)=0 and ZSESSIONTYPE in (0,1)'
+    if a.unread:
+        q += ' and ZUNREADCOUNT > 0'
+    if a.groups:
+        q += ' and ZSESSIONTYPE=1'
+    if a.people:
+        q += ' and ZSESSIONTYPE=0'
+    out = []
+    for r in con.execute(q + ' order by ZLASTMESSAGEDATE desc limit ?', (a.limit + 10,)):
+        when, lt, pinned = last_info(con, r)
+        unread = f"  [{r['ZUNREADCOUNT']} unread]" if (r['ZUNREADCOUNT'] or 0) > 0 else ''
+        flags = ('  (pinned)' if pinned else '') + ('  (archived)' if r['ZARCHIVED'] else '')
+        out.append((when, f"{when:%Y-%m-%d %H:%M}  {chat_name(r)} ({kind(r)}){unread}{flags}  — {lt}"))
+    for _, line in sorted(out, reverse=True)[:a.limit]:
+        print(line)
+
+
+def cmd_read(a, con):
+    c = find_chat(con, a.chat)
+    q = MSG_SQL + ' where m.ZCHATSESSION=? and m.ZMESSAGETYPE not in (6,59)'
+    args = [c['Z_PK']]
+    if a.since:
+        q += ' and m.ZMESSAGEDATE >= ?'; args.append(day(a.since))
+    if a.before:
+        q += ' and m.ZMESSAGEDATE < ?'; args.append(day(a.before))
+    rows = con.execute(q + ' order by m.ZMESSAGEDATE desc limit ?', args + [a.limit]).fetchall()
+    print(f"Chat: {chat_name(c)} ({kind(c)}), {len(rows)} messages shown (oldest first):")
+    for m in reversed(rows):
+        print(fmt(con, m))
+
+
+def cmd_search(a, con):
+    q = MSG_SQL + ' left join ZWAMEDIAITEM mi on mi.Z_PK=m.ZMEDIAITEM where (m.ZTEXT like ? or mi.ZTITLE like ?) and m.ZMESSAGETYPE not in (6, 59, 10)'
+    args = [f'%{a.text}%', f'%{a.text}%']
+    if a.chat:
+        q += ' and m.ZCHATSESSION=?'; args.append(find_chat(con, a.chat)['Z_PK'])
+    if a.since:
+        q += ' and m.ZMESSAGEDATE >= ?'; args.append(day(a.since))
+    rows = con.execute(q.replace('select m.*,', 'select m.*,', 1) + ' order by m.ZMESSAGEDATE desc limit ?', args + [a.limit]).fetchall()
+    print(f"{len(rows)} message(s) containing '{a.text}' (newest first):")
+    for m in rows:
+        print(fmt(con, m, show_chat=True))
+
+
+def cmd_waiting(a, con):
+    since = (dt.datetime.now(LOCAL) - dt.timedelta(days=a.days)).timestamp() - EPOCH
+    last = con.execute('select max(ZMESSAGEDATE) from ZWAMESSAGE').fetchone()[0]
+    print(f'WhatsApp data last synced: newest message {ts(last):%a %Y-%m-%d %H:%M}\n')
+    rows = con.execute('''select * from ZWACHATSESSION where coalesce(ZREMOVED,0)=0 and ZSESSIONTYPE in (0,1)
+                          and ZLASTMESSAGEDATE >= ? order by ZLASTMESSAGEDATE desc''', (since,)).fetchall()
+    rows = [c for c in rows if last_info(con, c)[0].timestamp() - EPOCH >= since]
+    rows.sort(key=lambda c: last_info(con, c)[0], reverse=True)
+    people, groups = [], []
+    for c in rows:
+        msgs = con.execute(MSG_SQL + f' where m.ZCHATSESSION=? and m.ZMESSAGETYPE not in {SKIP_TYPES} order by m.ZMESSAGEDATE desc limit 8',
+                           (c['Z_PK'],)).fetchall()
+        if not msgs or msgs[0]['ZISFROMME']:
+            if not (c['ZUNREADCOUNT'] or 0) > 0:
+                continue
+        theirs = []
+        for m in msgs:
+            if m['ZISFROMME']:
+                break
+            theirs.append(m)
+        (people if c['ZSESSIONTYPE'] == 0 else groups).append((c, list(reversed(theirs))))
+    print(f'People who wrote last, no reply from the user yet ({len(people)}):')
+    for c, theirs in people:
+        unread = f", {c['ZUNREADCOUNT']} unread" if (c['ZUNREADCOUNT'] or 0) > 0 else ''
+        print(f"\n## {chat_name(c)}  (last {last_info(con, c)[0]:%a %Y-%m-%d %H:%M}{unread})")
+        for m in theirs[-5:]:
+            print('   ' + fmt(con, m))
+    act = [(c, t) for c, t in groups if (c['ZUNREADCOUNT'] or 0) > 0]
+    print(f'\nGroups with unread messages ({len(act)}), newest first:')
+    for c, theirs in act[:25]:
+        when, lt, _ = last_info(con, c)
+        print(f"  {chat_name(c)}: {c['ZUNREADCOUNT']} unread, last {when:%Y-%m-%d %H:%M} — {lt}")
+    print('\nTo see a whole conversation: wa read "NAME"')
+
+
+def is_self_chat(con, c):
+    """The user's chat with themselves ("Message yourself"): a person chat where every message is from them."""
+    if c['ZSESSIONTYPE'] != 0:
+        return False
+    n, mine = con.execute(f'select count(*), sum(ZISFROMME) from ZWAMESSAGE where ZCHATSESSION=? and ZMESSAGETYPE not in {SKIP_TYPES}',
+                          (c['Z_PK'],)).fetchone()
+    return n > 0 and n == (mine or 0)
+
+
+def cmd_new(a, con):
+    """Every message since a moment (default: the last catch-up check), chat by chat; the user's self-chat first."""
+    if a.since:
+        try:
+            t = dt.datetime.fromisoformat(a.since)
+        except ValueError:
+            sys.exit('--since must be YYYY-MM-DD or "YYYY-MM-DD HH:MM"')
+        t = t.replace(tzinfo=LOCAL) if t.tzinfo is None else t
+    else:
+        try:
+            with open(os.path.join(ROOT, 'data', 'todos.json')) as f:
+                lc = json.load(f).get('last_check')
+        except (OSError, ValueError):
+            lc = None
+        t = dt.datetime.fromtimestamp(lc, LOCAL) if lc else dt.datetime.now(LOCAL) - dt.timedelta(days=2)
+    since = t.timestamp() - EPOCH
+    last = con.execute('select max(ZMESSAGEDATE) from ZWAMESSAGE').fetchone()[0]
+    print(f'New since {t:%a %Y-%m-%d %H:%M}' + ('' if a.since else ' (last catch-up check)')
+          + f' · newest message in the data: {ts(last):%a %Y-%m-%d %H:%M}\n')
+    chats = con.execute(f'''select s.*, count(*) n, max(m.ZMESSAGEDATE) newest from ZWAMESSAGE m join ZWACHATSESSION s on s.Z_PK=m.ZCHATSESSION
+                            where m.ZMESSAGEDATE > ? and m.ZMESSAGETYPE not in {SKIP_TYPES} and coalesce(s.ZREMOVED,0)=0
+                            group by s.Z_PK order by newest desc''', (since,)).fetchall()
+    chats = sorted(chats, key=lambda c: not is_self_chat(con, c))
+    if not chats:
+        print('No new WhatsApp messages.')
+    for c in chats:
+        tag = 'SELF-CHAT (notes to themselves)' if is_self_chat(con, c) else kind(c)
+        msgs = con.execute(MSG_SQL + f' where m.ZCHATSESSION=? and m.ZMESSAGEDATE > ? and m.ZMESSAGETYPE not in {SKIP_TYPES} order by m.ZMESSAGEDATE desc limit ?',
+                           (c['Z_PK'], since, a.limit)).fetchall()
+        more = f', showing last {a.limit}' if c['n'] > a.limit else ''
+        ends = 'ends with the user' if msgs and msgs[0]['ZISFROMME'] else 'ends with them'
+        print(f"## {chat_name(c)}  [{tag}] {c['n']} new{more}, {ends}")
+        for m in reversed(msgs):
+            print('   ' + fmt(con, m))
+        print()
+
+
+def cmd_starred(a, con):
+    rows = con.execute(MSG_SQL + ' where m.ZSTARRED=1 order by m.ZMESSAGEDATE desc limit ?', (a.limit,)).fetchall()
+    print(f'{len(rows)} starred message(s):')
+    for m in rows:
+        print(fmt(con, m, show_chat=True))
+
+
+def cmd_file(a):
+    """Print the path of one media file of an allowed chat (it is already inside the view folder)."""
+    media = os.path.realpath(os.path.join(BASE, 'Message', 'Media'))
+    rel = a.path.split('/Message/', 1)[1] if '/Message/' in a.path else a.path
+    p = os.path.realpath(os.path.join(BASE, 'Message', rel))
+    if not p.startswith(media + os.sep) or not os.path.isfile(p):
+        sys.exit(f"No WhatsApp media file '{a.path}' (only media of allowed chats exists). Use the path shown after 'open with: wa file'.")
+    print(p)
+
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog='wa', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest='cmd')
+    c = sp.add_parser('chats'); c.add_argument('--limit', type=int, default=40); c.add_argument('--unread', action='store_true')
+    c.add_argument('--groups', action='store_true'); c.add_argument('--people', action='store_true')
+    r = sp.add_parser('read'); r.add_argument('chat'); r.add_argument('--limit', type=int, default=60)
+    r.add_argument('--since'); r.add_argument('--before')
+    s = sp.add_parser('search'); s.add_argument('text'); s.add_argument('--chat'); s.add_argument('--since')
+    s.add_argument('--limit', type=int, default=60)
+    w = sp.add_parser('waiting'); w.add_argument('--days', type=int, default=21)
+    n = sp.add_parser('new'); n.add_argument('--since'); n.add_argument('--limit', type=int, default=40)
+    st = sp.add_parser('starred'); st.add_argument('--limit', type=int, default=60)
+    f = sp.add_parser('file'); f.add_argument('path')
+    sp.add_parser('refresh')
+    p.add_argument('--no-refresh', action='store_true')
+    a = p.parse_args(argv)
+    if not a.cmd:
+        a = p.parse_args(['chats'])
+    return a
+
+
+def run(a, con):
+    sender.__defaults__[0].clear()
+    {'chats': cmd_chats, 'read': cmd_read, 'search': cmd_search, 'waiting': cmd_waiting, 'new': cmd_new, 'starred': cmd_starred}[a.cmd](a, con)
+
+
+def main():
+    argv = [x for x in sys.argv[1:]]
+    a = parse(argv)
+    if a.cmd == 'refresh':
+        refresh(force=True)
+        st = status()
+        print('WhatsApp view updated.' if st.get('ok') else 'WhatsApp view NOT updated: ' + str(st.get('error')))
+        return
+    if not a.no_refresh:
+        refresh()
+    if a.cmd == 'file':
+        return cmd_file(a)
+    st = status()
+    if st:
+        print(f"[Only the {st.get('allowed_chats', 0)} chats the user allowed are visible. View updated "
+              f"{dt.datetime.fromtimestamp(st.get('finished', 0), LOCAL):%a %Y-%m-%d %H:%M}; the WhatsApp Mac app itself last wrote "
+              f"{dt.datetime.fromtimestamp(st.get('whatsapp_data_mtime', 0), LOCAL):%a %Y-%m-%d %H:%M}.]")
+    con = open_db()
+    try:
+        run(a, con)
+    finally:
+        con.close()
+
+
+if __name__ == '__main__':
+    main()

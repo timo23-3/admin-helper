@@ -1,0 +1,10 @@
+{
+  "myprovider": {
+    "label": "My provider",
+    "host": "imap.example.com", "port": 993,
+    "smtp": "smtp.example.com", "smtpPort": 465,
+    "domains": ["example.com"],
+    "help": "Shown in the connect window (e.g. which kind of password to use).",
+    "loginHint": "Shown when the sign-in is refused."
+  }
+}

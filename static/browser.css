@@ -1,0 +1,17 @@
+/* Browser window (static/browser.js). The page itself is a native web view laid over .br-view by the app. */
+.br { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--line); background: var(--bg); }
+.br-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.br-bar .icon-btn { width: 28px; height: 28px; flex: none; }
+.br-bar .icon-btn svg { width: 16px; height: 16px; }
+.br-bar .icon-btn:disabled { opacity: .35; pointer-events: none; }
+.br-form { flex: 1; min-width: 0; margin-left: 4px; position: relative; }
+.br-url { width: 100%; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
+.br-url:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.br-prog { position: absolute; left: 0; bottom: -7px; height: 2px; background: var(--accent); width: 0; transition: width .2s ease, opacity .3s ease; pointer-events: none; }
+.br-view { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.br-view b { display: block; font-size: 16px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.br-view p { margin: 0; max-width: 34ch; }
+.br-view.live > * { display: none; }
+.br-links { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 14px; }
+.br-links button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--text); background: var(--panel); }
+.br-links button:hover { background: var(--hover); }

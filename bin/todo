@@ -1,0 +1,339 @@
+#!/opt/homebrew/bin/python3 -I
+"""The user's to-do list in Admin Helper (shown in the app under "To do", top right; they edit it there too).
+
+  todo list [--all] [--json]          open items by due date (--all: also done/dismissed of the last 60 days)
+  todo add "TEXT" [--due YYYY-MM-DD] [--source mail|whatsapp|calendar|other] [--from WHO]
+           [--ref REF] [--notes TEXT] [--not-before YYYY-MM-DD] [--waiting "WHAT"] [--agent] [--topic hidden] [--dismissed]
+                                      If an item with the same --ref exists (open, done or dismissed),
+                                      nothing is added: what the user already dealt with does not come back.
+                                      --not-before / --waiting put it under "Not yet" (see below).
+  todo done ID [ID…]                  mark as done
+  todo dismiss ID [ID…]               not relevant: hidden, and its ref is never added again
+  todo reopen ID [ID…]
+  todo edit ID [--text T] [--due YYYY-MM-DD|none] [--notes T] [--from WHO] [--source S] [--ref REF]
+               [--not-before YYYY-MM-DD|none] [--waiting "WHAT"|none] [--ready] [--agent|--no-agent]
+               [--topic hidden|none]
+  todo show ID
+  todo find TEXT                      search text, notes, sender and ref (all statuses)
+  todo changes [--since "YYYY-MM-DD HH:MM"]
+                                      what was added, done, dismissed, edited or deleted since the last
+                                      catch-up check, and by whom (the user in the app or a helper chat)
+  todo checked                        record that a catch-up check just ran (shown in the app)
+  todo rm ID                          delete for good (only when the user asks)
+
+"Hidden": --topic hidden tags items the user keeps private. The app shows these in their own "Hidden" section, and Settings → "Show hidden"
+can switch them off: then they are gone from the app and from `todo list` (which prints how many are hidden;
+`todo list --hidden` shows them anyway, `todo show/find` always work).
+
+"Agent": --agent marks an item for the helper itself (a check or errand it can do alone, e.g. "check that
+the bill stopped"). It is not the user's work: the app hides it in a collapsed "Agent" section and it does
+not count as their open items. The Catch-up chat does the ones that are due (its step 5b), then `todo done`.
+
+"Not yet": things coming up that the user cannot do yet. --not-before DATE: can't be done before that day
+(e.g. a window that opens 1 Jan); the item moves to its normal place by itself on that day.
+--waiting "WHAT": waits for something to happen first (e.g. "the invoice"); it stays under
+"Not yet" until that happens: then `todo edit ID --ready` (clears both) and update --notes/--due.
+
+Refs used by the catch-up check: mail → the mail ID (gmail:INBOX:1234); WhatsApp →
+wa:<chat name>:<time of their last message, YYYY-MM-DD HH:MM>; calendar → cal:<title>:<YYYY-MM-DD>.
+"""
+import argparse, datetime as dt, fcntl, json, os, sys, time
+from contextlib import contextmanager
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, 'data')
+STORE = os.path.join(DATA, 'todos.json')
+LOCK = os.path.join(DATA, 'todos.lock')
+SOURCES = ('mail', 'whatsapp', 'calendar', 'other')
+
+
+@contextmanager
+def store(write=False):
+    """The to-do store, locked against the app's server writing at the same time."""
+    os.makedirs(DATA, exist_ok=True)
+    with open(LOCK, 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        try:
+            with open(STORE) as f:
+                s = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            s = {}
+        s.setdefault('items', [])
+        s.setdefault('next_id', max([i['id'] for i in s['items']] + [0]) + 1)
+        s.setdefault('last_check', None)
+        yield s
+        if write:
+            tmp = STORE + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump(s, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, STORE)
+
+
+def parse_due(v):
+    if v is None:
+        return None
+    if v.lower() in ('none', 'no', '-', ''):
+        return ''
+    try:
+        return dt.date.fromisoformat(v).isoformat()
+    except ValueError:
+        raise SystemExit(f'Due date must be YYYY-MM-DD (or none), got {v!r}')
+
+
+def parse_waiting(v):
+    """What an item waits for; '' (clear) for none/no/-/empty, None when not given."""
+    if v is None:
+        return None
+    w = ' '.join(v.split())
+    return '' if w.lower() in ('', 'none', 'no', '-') else w
+
+
+def fmt_due(d):
+    if not d:
+        return ''
+    day = dt.date.fromisoformat(d)
+    n = (day - dt.date.today()).days
+    rel = {0: 'today', 1: 'tomorrow', -1: 'yesterday'}.get(n, f'in {n} days' if n > 0 else f'{-n} days ago')
+    return f"due {day:%a %d %b %Y} ({rel})"
+
+
+def not_yet(i, today=None):
+    """Open but not doable yet: waiting for something, or its not-before day is still ahead."""
+    today = today or dt.date.today().isoformat()
+    return bool(i.get('waiting')) or (i.get('not_before') or '') > today
+
+
+def fmt_ts(t):
+    return dt.datetime.fromtimestamp(t).strftime('%a %d %b %Y %H:%M') if t else 'never'
+
+
+def line(i):
+    bits = [f"#{i['id']}  {i['text']}"]
+    if i.get('due'):
+        bits.append(fmt_due(i['due']))
+    if i.get('not_before') and i['not_before'] > dt.date.today().isoformat():
+        bits.append(f"not before {dt.date.fromisoformat(i['not_before']):%a %d %b %Y}")
+    if i.get('waiting'):
+        bits.append(f"waiting for {i['waiting']}")
+    if i.get('agent'):
+        bits.append('AGENT')
+    src = ', '.join(x for x in (i.get('source'), i.get('from')) if x)
+    if src:
+        bits.append(src)
+    if i.get('ref'):
+        bits.append('ref ' + i['ref'])
+    if i['status'] != 'open':
+        bits.append(f"{i['status']} {fmt_ts(i.get('closed'))}")
+    out = '  ' + ' · '.join(bits)
+    if i.get('notes'):
+        out += '\n      ' + i['notes'].replace('\n', '\n      ')
+    return out
+
+
+def find(s, ids):
+    out = []
+    for x in ids:
+        it = next((i for i in s['items'] if str(i['id']) == str(x).lstrip('#')), None)
+        if not it:
+            raise SystemExit(f'No to-do #{x}. Run: todo list --all')
+        out.append(it)
+    return out
+
+
+def apps_shown():
+    """Settings → Show hidden (data/settings.json); on unless switched off."""
+    try:
+        return json.load(open(os.path.join(DATA, 'settings.json'))).get('show_hidden', True) is not False
+    except (OSError, ValueError):
+        return True
+
+
+def cmd_list(a):
+    with store() as s:
+        items, last = list(s['items']), s['last_check']
+    hidden = 0
+    if not a.hidden and not apps_shown():
+        hidden = sum(1 for i in items if i.get('topic') == 'hidden' and i['status'] == 'open')
+        items = [i for i in items if i.get('topic') != 'hidden']
+    today = dt.date.today().isoformat()
+    soon = (dt.date.today() + dt.timedelta(days=7)).isoformat()
+    open_ = sorted((i for i in items if i['status'] == 'open'), key=lambda i: (i.get('due') or '9999', -i['created']))
+    if a.json:
+        cutoff = time.time() - 60 * 86400
+        print(json.dumps({'last_check': last, 'items': open_ + [i for i in items if i['status'] != 'open' and (i.get('closed') or 0) > cutoff] if a.all else open_},
+                         ensure_ascii=False, indent=1))
+        return
+    later = [i for i in open_ if not_yet(i, today)]
+    mine = [i for i in open_ if not i.get('agent')]
+    agent = [i for i in open_ if i.get('agent')]
+    later = [i for i in later if not i.get('agent')]
+    now = [i for i in mine if not not_yet(i, today)]
+    print(f"To-do list: {len(now)} open" + (f" + {len(later)} not yet" if later else '') + (f" + {len(agent)} for the agent" if agent else '') + f" · last catch-up check: {fmt_ts(last)}" + (f" · {hidden} hidden item(s) not shown (Settings → Show hidden)" if hidden else ''))
+    groups = [('Overdue', [i for i in now if i.get('due') and i['due'] < today]),
+              ('Due in the next 7 days', [i for i in now if i.get('due') and today <= i['due'] <= soon]),
+              ('Later', [i for i in now if i.get('due') and i['due'] > soon]),
+              ('No date', [i for i in now if not i.get('due')]),
+              ("Not yet (can't be done yet)", sorted(later, key=lambda i: (i.get('not_before') or i.get('due') or '9999', i['id'])))]
+    groups.append(('Agent (for the helper, not the user)', sorted(agent, key=lambda i: (i.get('due') or '9999', i['id']))))
+    for name, g in groups:
+        if g:
+            print(f'\n{name}:')
+            for i in g:
+                print(line(i))
+    if not open_:
+        print('\nNothing open.')
+    if a.all:
+        cutoff = time.time() - 60 * 86400
+        closed = sorted((i for i in items if i['status'] != 'open' and (i.get('closed') or 0) > cutoff), key=lambda i: -(i.get('closed') or 0))
+        print(f'\nDone or dismissed in the last 60 days ({len(closed)}):')
+        for i in closed:
+            print(line(i))
+
+
+def cmd_add(a):
+    text = ' '.join(a.text.split())
+    if not text:
+        raise SystemExit('Empty to-do.')
+    with store(write=True) as s:
+        if a.ref:
+            dup = next((i for i in s['items'] if i.get('ref') == a.ref), None)
+            if dup:
+                print(f"Already tracked ({dup['status']}), nothing added:\n{line(dup)}")
+                return
+        now = time.time()
+        it = {'id': s['next_id'], 'text': text, 'notes': (a.notes or '').strip(), 'due': parse_due(a.due) or None,
+              'not_before': parse_due(a.not_before) or None, 'waiting': parse_waiting(a.waiting) or None, 'agent': bool(a.agent), 'topic': a.topic if a.topic in ('hidden',) else None,
+              'source': a.source, 'from': a.sender, 'ref': a.ref, 'status': 'dismissed' if a.dismissed else 'open',
+              'created': now, 'updated': now, 'closed': now if a.dismissed else None, 'by': 'helper',
+              'chat': os.environ.get('ADMIN_HELPER_CHAT')}
+        s['next_id'] += 1
+        s['items'].append(it)
+    print(('Added (dismissed):\n' if a.dismissed else 'Added:\n') + line(it))
+
+
+def set_status(ids, status):
+    with store(write=True) as s:
+        for it in find(s, ids):
+            it['status'] = status
+            it['updated'] = time.time(); it['updated_by'] = 'helper'
+            it['closed'] = time.time() if status != 'open' else None
+            print(line(it))
+
+
+def cmd_edit(a):
+    with store(write=True) as s:
+        it = find(s, [a.id])[0]
+        if a.text is not None:
+            it['text'] = ' '.join(a.text.split()) or it['text']
+        if a.due is not None:
+            it['due'] = parse_due(a.due) or None
+        if a.not_before is not None:
+            it['not_before'] = parse_due(a.not_before) or None
+        if a.waiting is not None:
+            it['waiting'] = parse_waiting(a.waiting) or None
+        if a.agent or a.no_agent:
+            it['agent'] = bool(a.agent)
+        if a.topic is not None:
+            it['topic'] = 'hidden' if a.topic == 'hidden' else None
+        if a.ready:
+            it['not_before'] = it['waiting'] = None
+        for k, v in (('notes', a.notes), ('from', a.sender), ('source', a.source), ('ref', a.ref)):
+            if v is not None:
+                it[k] = v.strip() or None if k != 'notes' else v.strip()
+        it['updated'] = time.time(); it['updated_by'] = 'helper'
+        print(line(it))
+
+
+def cmd_show(a):
+    with store() as s:
+        it = find(s, [a.id])[0]
+    print(line(it))
+    print(f"  added {fmt_ts(it['created'])} by {it.get('by') or '?'}" + (f" in chat {it['chat']}" if it.get('chat') else ''))
+
+
+def cmd_find(a):
+    q = a.text.lower()
+    with store() as s:
+        hits = [i for i in s['items'] if any(q in str(i.get(k) or '').lower() for k in ('text', 'notes', 'from', 'ref', 'waiting'))]
+    print(f'{len(hits)} match(es):')
+    for i in hits:
+        print(line(i))
+
+
+def cmd_changes(a):
+    """What changed on the list since the last catch-up check (or --since), and who did it."""
+    with store() as s:
+        items, last, removed = list(s['items']), s['last_check'], list(s.get('removed', []))
+    since = last or 0
+    if a.since:
+        try:
+            since = dt.datetime.fromisoformat(a.since).timestamp()
+        except ValueError:
+            raise SystemExit('--since must be YYYY-MM-DD or "YYYY-MM-DD HH:MM"')
+    print(f"Now: {fmt_ts(time.time())} · changes since {fmt_ts(since) if since else 'ever (no check yet)'}"
+          + (' (last catch-up check)' if not a.since and last else ''))
+    who = lambda b: '?' if not b else ('a helper chat' if b == 'helper' else 'the user (in the app)')
+    groups = {'Added': [], 'Done': [], 'Dismissed': [], 'Reopened or edited': []}
+    for i in sorted(items, key=lambda i: i.get('updated') or 0):
+        if (i.get('created') or 0) > since:
+            groups['Added'].append((i, who(i.get('by'))))
+        elif i['status'] != 'open' and (i.get('closed') or 0) > since:
+            groups['Done' if i['status'] == 'done' else 'Dismissed'].append((i, who(i.get('updated_by'))))
+        elif (i.get('updated') or 0) > since:
+            groups['Reopened or edited'].append((i, who(i.get('updated_by'))))
+    gone = [r for r in removed if (r.get('when') or 0) > since]
+    if not any(groups.values()) and not gone:
+        print('Nothing changed on the to-do list.')
+    for g, lst in groups.items():
+        if lst:
+            print(f'\n{g} ({len(lst)}):')
+            for i, w in lst:
+                head, _, rest = line(i).partition('\n')
+                print(head + f"  [by {w}, {fmt_ts(i.get('updated'))}]" + ('\n' + rest if rest else ''))
+    if gone:
+        print(f'\nDeleted ({len(gone)}):')
+        for r in gone:
+            print(f"  #{r['id']}  {r.get('text', '')}  [by {who(r.get('by'))}, {fmt_ts(r.get('when'))}]")
+
+
+def cmd_checked(a):
+    with store(write=True) as s:
+        s['last_check'] = time.time()
+    print('Catch-up check recorded at ' + fmt_ts(time.time()))
+
+
+def cmd_rm(a):
+    with store(write=True) as s:
+        for it in find(s, a.ids):
+            s['items'].remove(it)
+            s['removed'] = (s.get('removed', []) + [{'id': it['id'], 'text': it['text'], 'ref': it.get('ref'), 'when': time.time(), 'by': 'helper'}])[-50:]
+            print('Deleted:\n' + line(it))
+
+
+def main():
+    p = argparse.ArgumentParser(prog='todo', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest='cmd', required=True)
+    l = sp.add_parser('list'); l.add_argument('--all', action='store_true'); l.add_argument('--json', action='store_true'); l.add_argument('--hidden', action='store_true')
+    ad = sp.add_parser('add'); ad.add_argument('text'); ad.add_argument('--due'); ad.add_argument('--notes')
+    ad.add_argument('--source', choices=SOURCES); ad.add_argument('--from', dest='sender'); ad.add_argument('--ref')
+    ad.add_argument('--not-before', dest='not_before'); ad.add_argument('--waiting')
+    ad.add_argument('--topic', choices=['hidden']); ad.add_argument('--dismissed', action='store_true'); ad.add_argument('--agent', action='store_true')
+    for name in ('done', 'dismiss', 'reopen', 'rm'):
+        sp.add_parser(name).add_argument('ids', nargs='+')
+    e = sp.add_parser('edit'); e.add_argument('id'); e.add_argument('--text'); e.add_argument('--due'); e.add_argument('--notes')
+    e.add_argument('--from', dest='sender'); e.add_argument('--source', choices=SOURCES); e.add_argument('--ref')
+    e.add_argument('--not-before', dest='not_before'); e.add_argument('--waiting'); e.add_argument('--ready', action='store_true')
+    e.add_argument('--topic', choices=['hidden', 'none']); e.add_argument('--agent', action='store_true'); e.add_argument('--no-agent', dest='no_agent', action='store_true')
+    sp.add_parser('show').add_argument('id')
+    sp.add_parser('find').add_argument('text')
+    sp.add_parser('checked')
+    sp.add_parser('changes').add_argument('--since')
+    a = p.parse_args()
+    if a.cmd in ('done', 'dismiss', 'reopen'):
+        return set_status(a.ids, {'done': 'done', 'dismiss': 'dismissed', 'reopen': 'open'}[a.cmd])
+    {'list': cmd_list, 'add': cmd_add, 'edit': cmd_edit, 'show': cmd_show, 'find': cmd_find,
+     'checked': cmd_checked, 'changes': cmd_changes, 'rm': cmd_rm}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

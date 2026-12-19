@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Admin Helper</string>
+  <key>CFBundleDisplayName</key><string>Admin Helper</string>
+  <key>CFBundleIdentifier</key><string>local.adminhelper</string>
+  <key>CFBundleVersion</key><string>2.0</string>
+  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>AdminHelper</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSAppleEventsUsageDescription</key><string>Admin Helper adds events to your calendar when you ask it to.</string>
+  <key>NSCalendarsUsageDescription</key><string>Admin Helper reads your calendar to answer questions about your schedule.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Admin Helper reads your calendar to answer questions about your schedule.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Admin Helper runs from your Documents folder and reads your documents when you ask about them.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Admin Helper reads your downloads when you ask about them.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Admin Helper reads files on your Desktop when you ask about them.</string>
+</dict>
+</plist>

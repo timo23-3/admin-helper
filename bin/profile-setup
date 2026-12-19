@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Set up profile/, Admin Helper's own memory about the user (see profile-template/README.md).
+
+  profile-setup                  create profile/ from profile-template/ if it doesn't exist yet
+  profile-setup --import-claude  also let Claude read Claude Code's auto-memory (~/.claude/projects/*/memory/)
+                                 and copy what is about you and your admin life into profile/ (asks nothing, only writes there)
+"""
+import glob, os, shutil, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TEMPLATE = os.path.join(ROOT, 'profile-template')
+PROFILE = os.path.join(ROOT, 'profile')
+
+
+def create():
+    os.makedirs(PROFILE, exist_ok=True)
+    made = []
+    for name in sorted(os.listdir(TEMPLATE)):
+        if name.endswith('.example.md') or name == 'README.md':
+            continue
+        dst = os.path.join(PROFILE, name)
+        if not os.path.exists(dst):
+            shutil.copy(os.path.join(TEMPLATE, name), dst)
+            made.append(name)
+    print('profile/ ready' + (': created ' + ', '.join(made) if made else ' (nothing to create)'))
+
+
+def import_claude():
+    dirs = [d for d in glob.glob(os.path.expanduser('~/.claude/projects/*/memory')) if os.path.isfile(os.path.join(d, 'MEMORY.md'))]
+    if not dirs:
+        print('No Claude Code memory found; fill profile/about.md by hand or just tell Admin Helper about yourself in a chat.')
+        return
+    claude = shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
+    prompt = (
+        'Set up the user profile for Admin Helper.\n'
+        f'Read the Claude Code memory folders: {", ".join(dirs)} (start with each MEMORY.md).\n'
+        f'Read {PROFILE}/index.md and {PROFILE}/about.md and the format in {TEMPLATE}/README.md.\n'
+        f'Then write into {PROFILE}/ the facts that are about the user and their admin life (who they are, languages, mail accounts, '
+        'calendar, accounts, recurring deadlines, writing style, standing preferences about to-dos and mail). '
+        'Skip notes about software development, tooling, git, builds, terminals or Claude itself. '
+        'Fill about.md (replace the template placeholders, remove the <!-- template --> line), put other topics into one file each with frontmatter, '
+        'keep catchup-rules.md for rules about what becomes a to-do, and add one line per file to index.md. '
+        'No passwords or full card/ID numbers. Do not change anything outside profile/. Reply with the list of files you wrote.')
+    subprocess.run([claude, '-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep',
+                    '--add-dir', *dirs], cwd=PROFILE)
+
+
+if __name__ == '__main__':
+    create()
+    if '--import-claude' in sys.argv:
+        import_claude()

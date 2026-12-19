@@ -1,0 +1,175 @@
+#!/opt/homebrew/bin/python3 -I
+"""Read (and add to) the user's calendars.
+
+  cal list [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--days N] [--calendar NAME] [--search TEXT] [--all]
+  cal search TEXT [--past]            find events by title/notes/location, any date
+  cal calendars                       list calendars
+  cal add --title T --start "YYYY-MM-DD HH:MM" [--end ...] [--all-day] [--calendar NAME]
+          [--location L] [--notes N]  create an event through Calendar.app (syncs to Google)
+
+Reading goes through bin/calkit (Apple's EventKit; needs only the Calendars permission, not Full Disk Access).
+Times are in the local timezone (setting "timezone" in data/settings.json, default: the Mac's). Holiday/birthday calendars are hidden unless --all.
+"""
+import argparse, datetime as dt, html, json, os, re, subprocess, sys
+from zoneinfo import ZoneInfo
+
+CALKIT = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'calkit')
+def _local_tz():
+    """Timezone from "timezone" in data/settings.json, else the Mac's own."""
+    import json as _j
+    try:
+        name = _j.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('timezone')
+        if name:
+            return ZoneInfo(name)
+    except Exception:
+        pass
+    try:
+        return ZoneInfo(os.path.realpath('/etc/localtime').split('zoneinfo/')[-1])
+    except Exception:
+        return dt.datetime.now().astimezone().tzinfo
+
+
+LOCAL = _local_tz()
+HIDDEN = ('holiday', 'feiertage', 'birthday', 'found in', 'scheduled reminders', 'reminders')
+MEETING = re.compile(r'meet\.google|zoom\.us|teams\.microsoft|webex', re.I)
+
+
+def calkit(*args):
+    try:
+        r = subprocess.run([CALKIT, *args], capture_output=True, text=True, timeout=330)
+    except subprocess.TimeoutExpired:
+        sys.exit('Calendar did not answer (is a macOS permission prompt waiting for the user?).')
+    if r.returncode:
+        sys.exit(r.stderr.strip() or 'calkit failed')
+    return json.loads(r.stdout)
+
+
+def visible(cal_title, show_all):
+    return show_all or not any(h in (cal_title or '').lower() for h in HIDDEN)
+
+
+def occurrences(lo, hi, show_all=False, calendar=None, search=None):
+    out = []
+    for e in calkit('events', '--from', str(int(lo.timestamp())), '--to', str(int(hi.timestamp()))):
+        if not visible(e['calendar'], show_all):
+            continue
+        if calendar and calendar.lower() not in e['calendar'].lower():
+            continue
+        if search and not any(search.lower() in (e[f] or '').lower() for f in ('title', 'notes', 'location')):
+            continue
+        e['s'] = dt.datetime.fromtimestamp(e['start'], LOCAL)
+        e['e'] = dt.datetime.fromtimestamp(e['end'], LOCAL)
+        out.append(e)
+    return out
+
+
+def fmt(e):
+    s, end = e['s'], e['e']
+    if e['all_day']:
+        last = end.date() if end.time() != dt.time(0) else (end - dt.timedelta(seconds=1)).date()
+        when = s.strftime('%a %Y-%m-%d') + ('' if last <= s.date() else ' → ' + last.strftime('%a %Y-%m-%d')) + '  (all day)'
+    else:
+        when = s.strftime('%a %Y-%m-%d %H:%M') + '–' + (end.strftime('%H:%M') if end.date() == s.date() else end.strftime('%a %Y-%m-%d %H:%M'))
+    line = f"{when}  {e['title'] or '(no title)'}  [{e['calendar']}]" + ('  (recurring)' if e['recurring'] else '')
+    if e['location']:
+        line += '\n    location: ' + ' '.join(e['location'].split())
+    if e['url']:
+        line += ('\n    meeting: ' if MEETING.search(e['url']) else '\n    link: ') + e['url']
+    if e['notes']:
+        d = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', e['notes'])).split())
+        line += '\n    notes: ' + (d[:300] + '…' if len(d) > 300 else d)
+    return line
+
+
+def parse_day(s):
+    return dt.datetime.strptime(s, '%Y-%m-%d').replace(tzinfo=LOCAL)
+
+
+def cmd_list(a):
+    today = dt.datetime.now(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
+    lo = parse_day(a.frm) if a.frm else today
+    hi = parse_day(a.to) + dt.timedelta(days=1) if a.to else lo + dt.timedelta(days=a.days)
+    occ = occurrences(lo, hi, a.all, a.calendar, a.search)
+    print(f"Events {lo:%a %Y-%m-%d} – {(hi - dt.timedelta(days=1)):%a %Y-%m-%d} ({LOCAL}), {len(occ)} found:")
+    for o in occ:
+        print(fmt(o))
+
+
+def cmd_search(a):
+    now = dt.datetime.now(LOCAL)
+    lo = now - dt.timedelta(days=3650) if a.past else now - dt.timedelta(days=1)
+    occ = occurrences(lo, now + dt.timedelta(days=730), True, None, a.text)
+    print(f"{len(occ)} occurrence(s) matching '{a.text}'" + ('' if a.past else ' from today on (use --past for older)') + ':')
+    for o in occ[:200]:
+        print(fmt(o))
+
+
+def cmd_calendars(a):
+    for c in calkit('calendars'):
+        print(f"{c['title']}  (account: {c['account']}" + ('' if c['writable'] else ', read-only') + ')')
+
+
+def as_date(s):
+    d = dt.datetime.strptime(s, '%Y-%m-%d %H:%M') if ' ' in s else dt.datetime.strptime(s, '%Y-%m-%d')
+    return d
+
+
+def cmd_add(a):
+    start = as_date(a.start)
+    end = as_date(a.end) if a.end else (start + (dt.timedelta(days=1) if a.all_day else dt.timedelta(hours=1)))
+    def asd(d):
+        return (f'set d to current date\nset year of d to {d.year}\nset day of d to 1\nset month of d to {d.month}\n'
+                f'set day of d to {d.day}\nset hours of d to {d.hour}\nset minutes of d to {d.minute}\nset seconds of d to 0\n')
+    def q(s):
+        return '"' + (s or '').replace('\\', '\\\\').replace('"', '\\"') + '"'
+    cal = a.calendar
+    if not cal:
+        try:
+            cal = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'data', 'settings.json'))).get('default_calendar')
+        except Exception:
+            cal = None
+    if not cal:
+        sys.exit('No calendar chosen: pass --calendar NAME (see `cal calendars`) or set "default_calendar" in data/settings.json.')
+    script = (asd(start) + 'set sd to d\n' + asd(end) + 'set ed to d\n'
+              f'tell application "Calendar"\n'
+              f'  set props to {{summary:{q(a.title)}, start date:sd, end date:ed, allday event:{"true" if a.all_day else "false"}}}\n'
+              f'  set ev to make new event at end of events of (first calendar whose name is {q(cal)}) with properties props\n'
+              + (f'  set location of ev to {q(a.location)}\n' if a.location else '')
+              + (f'  set description of ev to {q(a.notes)}\n' if a.notes else '')
+              + '  return uid of ev\nend tell\n')
+    r = subprocess.run(['osascript', '-'], input=script, text=True, capture_output=True)
+    if r.returncode:
+        sys.exit('Could not add the event: ' + r.stderr.strip())
+    print(f"Added '{a.title}' on {start:%a %Y-%m-%d %H:%M} to calendar '{cal}' (uid {r.stdout.strip()}).")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest='cmd')
+    l = sp.add_parser('list')
+    l.add_argument('--from', dest='frm')
+    l.add_argument('--to')
+    l.add_argument('--days', type=int, default=7)
+    l.add_argument('--calendar')
+    l.add_argument('--search')
+    l.add_argument('--all', action='store_true', help='include holiday/birthday calendars')
+    s = sp.add_parser('search')
+    s.add_argument('text')
+    s.add_argument('--past', action='store_true')
+    sp.add_parser('calendars')
+    ad = sp.add_parser('add')
+    ad.add_argument('--title', required=True)
+    ad.add_argument('--start', required=True)
+    ad.add_argument('--end')
+    ad.add_argument('--all-day', action='store_true')
+    ad.add_argument('--calendar')
+    ad.add_argument('--location')
+    ad.add_argument('--notes')
+    a = p.parse_args()
+    if not a.cmd:
+        a = p.parse_args(['list'])
+    {'list': cmd_list, 'search': cmd_search, 'calendars': cmd_calendars, 'add': cmd_add}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()
