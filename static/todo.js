@@ -281,7 +281,7 @@
   // Dropped into "Not yet": pick the day it becomes a to-do. A start date in the text ("starts 12 Jan", "opens 3 February",
   // "from 2027-01-12") means 7 days before it, so there is notice; otherwise 2 weeks, or a week before the due date.
   // English by default. Extra languages or phrases come from the optional, git-ignored file local/date-hints.json:
-  //   { "months": { "<month word>": 1 }, "start_words": ["<phrase>"] }
+  //   { "months": { "janu": 1 }, "start_words": ["due from"] }
   const MONTHS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6,
     jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
   const START_WORDS = ['start\\w*', 'begin\\w*', 'from', 'opens?', 'opening', 'earliest', 'not before', 'available', 'as of'];
